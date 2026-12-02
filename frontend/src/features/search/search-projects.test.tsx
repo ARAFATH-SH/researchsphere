@@ -76,7 +76,7 @@ describe("SearchPage, Projects tab", () => {
     expect(screen.getByText(/Results include projects whose work matches the meaning/)).toBeTruthy();
 
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "true"]);
+    expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
     // The people filters belong to the People tab.
     expect(screen.queryByRole("group", { name: /Institution/ })).toBeNull();
     expect(screen.queryByText("Institution")).toBeNull();

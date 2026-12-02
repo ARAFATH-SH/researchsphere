@@ -33,7 +33,8 @@ const (
 	StatusFailed   AttachmentStatus = "failed"
 )
 
-// PostAttachment is an attachment as anyone who sees its post sees it.
+// PostAttachment is an attachment as a viewer of its post sees it. Only the post's author
+// sees one that is not clean (Post.HideUnscannedFrom).
 type PostAttachment struct {
 	ID          string
 	Kind        AttachmentKind
@@ -329,3 +330,22 @@ var (
 	ErrObjectMissing     = errors.New("social: no object")
 	ErrObjectChanged     = errors.New("social: the object changed")
 )
+
+// VisibleTo says whether viewerID may see or download an attachment of a post by authorID
+// that has this status: the author always, anyone else only once it is clean. A pending,
+// infected or failed file is the author's business alone (slice 27, chunk 27.2).
+func (st AttachmentStatus) VisibleTo(viewerID, authorID string) bool {
+	return st == StatusClean || viewerID == authorID
+}
+
+// HideUnscannedFrom leaves out of the post the attachments viewerID may not see, keeping
+// the order (VisibleTo).
+func (p *Post) HideUnscannedFrom(viewerID string) {
+	kept := make([]PostAttachment, 0, len(p.Attachments))
+	for _, a := range p.Attachments {
+		if a.Status.VisibleTo(viewerID, p.Author.UserID) {
+			kept = append(kept, a)
+		}
+	}
+	p.Attachments = kept
+}

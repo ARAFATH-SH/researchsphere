@@ -8,11 +8,13 @@ import { useSearchDraftLength } from "@/components/app-shell/search-draft";
 
 import { rsButtonClass } from "@/components/ui/button";
 import { FormError } from "@/components/ui/field";
+import { type PostSearchPage, searchPosts } from "@/features/feed/api";
 import { emptyCard } from "@/features/home/cards";
 import { type ProjectSearchPage, searchProjects } from "@/features/project/api";
 import type { Result } from "@/lib/api/call";
 
 import { type PeopleSearch, type PeopleSearchPage, searchPeople } from "./api";
+import { PostNoResults, PostResults } from "./post-results";
 import { ProjectNoResults, ProjectResults } from "./project-results";
 import { SearchFilters } from "./search-filters";
 import { queryTooLong, queryTooShort, readSearch, searchHref, type SearchType } from "./search-params";
@@ -27,13 +29,15 @@ import {
 
 type Found =
   | { type: "people"; res: Result<PeopleSearchPage> }
-  | { type: "projects"; res: Result<ProjectSearchPage> };
+  | { type: "projects"; res: Result<ProjectSearchPage> }
+  | { type: "posts"; res: Result<PostSearchPage> };
 
 // SearchPage is the search page (FR-6.1 to FR-6.3, FR-10.3, AI-5.1 to AI-5.4). Its state
 // lives in the URL (type=projects, q, institution, interest repeated, page, mode=keyword), so
 // back, forward and shared links work. It searches when the URL changes: on Enter in the top
 // bar, a tab, mode or filter change, or a page link. The People tab searches researchers with
-// filters; the Projects tab searches open projects, with the same modes and notices.
+// filters; the Projects tab searches open projects and the Posts tab the posts the user may see
+// (AI-5.3), each with the same modes and notices.
 export function SearchPage() {
   const router = useRouter();
   const params = useSearchParams();
@@ -54,7 +58,11 @@ export function SearchPage() {
     if (queryTooShort(wanted.q) || queryTooLong(wanted.q, wanted.keywordOnly)) return;
     let current = true;
     const { type, ...people } = wanted;
-    if (type === "projects") {
+    if (type === "posts") {
+      void searchPosts({ q: people.q, page: people.page, keywordOnly: people.keywordOnly }).then((res) => {
+        if (current) setResult({ key, value: { type: "posts", res } });
+      });
+    } else if (type === "projects") {
       void searchProjects({ q: people.q, page: people.page, keywordOnly: people.keywordOnly }).then((res) => {
         if (current) setResult({ key, value: { type: "projects", res } });
       });
@@ -120,6 +128,21 @@ export function SearchPage() {
           </button>
         </div>
       );
+  } else if (found?.type === "posts" && found.res.ok) {
+    const page = found.res.data;
+    body = (
+      <>
+        {page.mode === "keyword_fallback" && <FallbackBanner />}
+        {page.total === 0 ? (
+          <PostNoResults q={search.q} mode={page.mode} />
+        ) : (
+          <>
+            {page.mode === "hybrid" && <HybridNote what="posts that match" />}
+            <PostResults search={search} result={page} />
+          </>
+        )}
+      </>
+    );
   } else if (found?.type === "projects" && found.res.ok) {
     const page = found.res.data;
     body = (
@@ -177,10 +200,11 @@ export function SearchPage() {
 const tabs: { type: SearchType; label: string }[] = [
   { type: "people", label: "People" },
   { type: "projects", label: "Projects" },
+  { type: "posts", label: "Posts" },
 ];
 
-// ResultTabs picks what to search: People or Projects. Posts join with their slice. The
-// arrow keys move between the tabs.
+// ResultTabs picks what to search: People, Projects or Posts. The arrow keys move between the
+// tabs.
 function ResultTabs({ type, onChange }: { type: SearchType; onChange: (type: SearchType) => void }) {
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;

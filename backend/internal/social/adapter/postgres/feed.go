@@ -205,7 +205,13 @@ func (s *FeedStore) cards(ctx context.Context, q *sqlcgen.Queries, viewer pgtype
 		}
 		out = append(out, p)
 	}
-	return out, s.withAttachments(ctx, q, out)
+	if err := s.withAttachments(ctx, q, out); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].HideUnscannedFrom(viewer.String())
+	}
+	return out, nil
 }
 
 // withAttachments fills in the posts' attachments, in order.

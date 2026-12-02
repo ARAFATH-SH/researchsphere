@@ -215,7 +215,8 @@ do not rename them.
   | `features/<module>/` | Code for one feature, named after the backend module (health, auth, profile, social, project, event, notification, messaging); created when the module has code |
   | `features/realtime/` | The one WebSocket client of a tab (`socket.ts`), its event types and React hooks; the stores of each feature listen to it |
   | `features/moderation/` | Warnings (banner and page) and the administrator's reports, actions and user history. It spans the backend's `moderation` module and the reports of `messaging` |
-| `features/search/` | The search page, which spans modules: its People tab uses the profile module's search API; Projects and Posts tabs join it with their slices |
+| `features/search/` | The search page, which spans modules: its People tab uses the profile module's search API, its Projects tab the project module's and its Posts tab the feed's |
+| `features/feed/` | The feed of the backend's `social` module (FR-8, slice 27): the composer, the post card (text through `PostText` only, never as HTML), comments, the post menu and reports, the Home feed, `/posts/[id]`, the profile's Activity card and `/profile/[id]/posts`. `features/social/` keeps connections and blocks |
 
   Every API call goes through `lib/api/client.ts`, never a hand-written `fetch`. The browser
   calls `/api/v1` on its own origin and `next.config.ts` forwards it to `API_URL`, which is
@@ -228,7 +229,8 @@ do not rename them.
   (FR-12.2), without cookies: the one request that leaves the app's origin besides the WebSockets.
   The third is the sync server's WebSocket at `NEXT_PUBLIC_SYNC_URL` (`docs/sync.md`): only
   `features/project/workspace/collab/link.ts` imports `@hocuspocus/provider`, and only
-  `features/project/workspace/compile/pdf/load-pdf.ts` imports `pdfjs-dist` (the PDF viewer, slice 23). Every session refresh goes through `refreshSession` in `lib/api/client.ts`,
+  `features/project/workspace/compile/pdf/load-pdf.ts` imports `pdfjs-dist` (the PDF viewer, slice 23; a post's PDF
+  attachment opens through it too, `features/feed/pdf-viewer-dialog.tsx`). Every session refresh goes through `refreshSession` in `lib/api/client.ts`,
   so tabs take turns. Jest tests (`*.test.ts(x)`) sit beside the
   code they test and mock the API module, not the network. `frontend/jest.setup.ts` fails any test that
   calls `console.error`; its allowlist is only for documented third-party noise. The default

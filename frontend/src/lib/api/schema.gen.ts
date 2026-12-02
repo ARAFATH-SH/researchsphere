@@ -3601,9 +3601,10 @@ export interface paths {
          * Download a post's attachment or an image's display copy (FR-8.7)
          * @description Needs the access cookie and the platform action "View profiles, search, feed, events
          *     and recommendations" (SRS 2.3). Exactly the post's visibility (`getPost`): anyone
-         *     who may not see the post, and an attachment not on it, get 404 `not_found`. Then the
-         *     scan decides as for `getAttachment`: 409 `scan_pending` or `scan_failed`, 410
-         *     `file_removed`. A clean file redirects to a presigned URL valid for 5 minutes whose
+         *     who may not see the post, and an attachment not on it, get 404 `not_found`; so does
+         *     anyone but the author for an attachment that is not `clean`, as `Post.attachments`
+         *     leaves it out for them. Then, for the author, the scan decides as for
+         *     `getAttachment`: 409 `scan_pending` or `scan_failed`, 410 `file_removed`. A clean file redirects to a presigned URL valid for 5 minutes whose
          *     answer has `Content-Disposition: attachment` and the stored type, so an Office file or
          *     PDF is never shown inline (an `<img>` still shows an image). `variant=display` gives an
          *     image's display copy (404 for a file).
@@ -7059,7 +7060,11 @@ export interface components {
             /** @description Plain text as the author wrote it. A client shows it as text and may turn web addresses in it into links (NFR-8.2). */
             body: string;
             link?: components["schemas"]["PostLink"];
-            /** @description The post's attachments in order (FR-8.7); `[]` when none. */
+            /**
+             * @description The post's attachments in order (FR-8.7); `[]` when none. Only the author sees an
+             *     attachment that is not `clean` (pending its scan, or found infected, or failed);
+             *     every other viewer sees only the clean ones, so a post may show fewer to them.
+             */
             attachments: components["schemas"]["PostAttachment"][];
             linkPreview?: components["schemas"]["LinkPreview"];
             /** @description Likes by accounts that are not suspended (FR-8.3). */

@@ -309,11 +309,31 @@ func TestPostAttachmentScanAndVisibility(t *testing.T) {
 	if len(atts) != 1 || atts[0].(map[string]any)["status"] != "pending" {
 		t.Errorf("attachments = %v", atts)
 	}
-	// Pending: not served yet.
-	if rec := e.send(t, bob, http.MethodGet, postFilePath(postID, pdf), nil, ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "scan_pending") {
-		t.Errorf("pending file: %d %s", rec.Code, rec.Body)
+	// Pending: not served yet. The author is told why; anyone else sees the post without the
+	// file, as if it were not there.
+	if rec := e.send(t, ada, http.MethodGet, postFilePath(postID, pdf), nil, ""); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "scan_pending") {
+		t.Errorf("the author reads a pending file: %d %s", rec.Code, rec.Body)
+	}
+	for _, path := range []string{postFilePath(postID, pdf), postFilePath(postID, pdf) + "/pdf"} {
+		if rec := e.send(t, bob, http.MethodGet, path, nil, ""); rec.Code != http.StatusNotFound {
+			t.Errorf("a connection reads pending %s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	if _, got := e.call(t, bob, http.MethodGet, "/api/v1/posts/"+postID, ""); len(got["attachments"].([]any)) != 0 {
+		t.Errorf("a connection sees pending attachments: %v", got["attachments"])
+	}
+	if _, got := e.call(t, bob, http.MethodGet, "/api/v1/feed", ""); len(got["items"].([]any)) != 1 ||
+		len(got["items"].([]any)[0].(map[string]any)["attachments"].([]any)) != 0 {
+		t.Errorf("a connection's feed shows pending attachments: %v", got["items"])
+	}
+	if _, got := e.call(t, ada, http.MethodGet, "/api/v1/posts/"+postID, ""); len(got["attachments"].([]any)) != 1 {
+		t.Errorf("the author's own view lost the pending attachment: %v", got["attachments"])
 	}
 	e.scanAll(t, &fakeClamd{})
+	if _, got := e.call(t, bob, http.MethodGet, "/api/v1/users/"+ada+"/posts", ""); len(got["items"].([]any)) != 1 ||
+		len(got["items"].([]any)[0].(map[string]any)["attachments"].([]any)) != 1 {
+		t.Errorf("a connection does not see the clean attachment: %v", got["items"])
+	}
 
 	rec := e.send(t, bob, http.MethodGet, postFilePath(postID, pdf), nil, "")
 	if rec.Code != http.StatusFound || rec.Header().Get("Cache-Control") != "no-store" {
@@ -395,17 +415,25 @@ func TestPostAttachmentInfected(t *testing.T) {
 	keys := e.attachmentKeys(t, bad)
 	e.scanAll(t, &fakeClamd{})
 
-	if rec := e.send(t, bob, http.MethodGet, postFilePath(postID, bad), nil, ""); rec.Code != http.StatusGone || !strings.Contains(rec.Body.String(), "file_removed") {
-		t.Errorf("infected file: %d %s", rec.Code, rec.Body)
+	if rec := e.send(t, ada, http.MethodGet, postFilePath(postID, bad), nil, ""); rec.Code != http.StatusGone || !strings.Contains(rec.Body.String(), "file_removed") {
+		t.Errorf("the author reads the infected file: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.send(t, bob, http.MethodGet, postFilePath(postID, bad), nil, ""); rec.Code != http.StatusNotFound {
+		t.Errorf("a connection reads the infected file: %d %s", rec.Code, rec.Body)
 	}
 	for _, k := range keys {
 		if e.objectExists(t, k) {
 			t.Errorf("infected object %s kept", k)
 		}
 	}
-	_, got := e.call(t, bob, http.MethodGet, "/api/v1/posts/"+postID, "")
+	// Only the author learns that a file was removed; a connection sees the post without it.
+	_, got := e.call(t, ada, http.MethodGet, "/api/v1/posts/"+postID, "")
 	if a := got["attachments"].([]any); len(a) != 1 || a[0].(map[string]any)["status"] != "infected" {
-		t.Errorf("attachments = %v", a)
+		t.Errorf("the author's attachments = %v", a)
+	}
+	_, got = e.call(t, bob, http.MethodGet, "/api/v1/posts/"+postID, "")
+	if a := got["attachments"].([]any); len(a) != 0 || got["body"] != "Read this" {
+		t.Errorf("a connection's view = %v", got)
 	}
 	items, _ := e.notifications(t, ada, "")
 	if len(items) == 0 || items[0]["type"] != "post_attachment_blocked" || items[0]["link"] != "/posts/"+postID {

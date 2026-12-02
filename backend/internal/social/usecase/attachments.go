@@ -368,10 +368,20 @@ func (s *FeedService) visibleAttachment(ctx context.Context, viewerID, postID, f
 	if s.attachmentsOn() != nil {
 		return domain.AttachmentFile{}, domain.ErrNotFound
 	}
-	if _, err := s.d.Store.AuthorOf(ctx, viewerID, postID); err != nil {
+	author, err := s.d.Store.AuthorOf(ctx, viewerID, postID)
+	if err != nil {
 		return domain.AttachmentFile{}, err
 	}
-	return s.d.Attachments.Store.AttachmentFile(ctx, postID, fileID)
+	f, err := s.d.Attachments.Store.AttachmentFile(ctx, postID, fileID)
+	if err != nil {
+		return domain.AttachmentFile{}, err
+	}
+	// Anyone but the author is not told that a file is waiting for its scan or was removed:
+	// for them it is not on the post (Post.attachments).
+	if !f.Status.VisibleTo(viewerID, author) {
+		return domain.AttachmentFile{}, domain.ErrNotFound
+	}
+	return f, nil
 }
 
 func servable(f domain.AttachmentFile) error {

@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 
 import { useSession } from "@/features/auth/session";
+import { getFeed } from "@/features/feed/api";
 import { getMyProfile } from "@/features/profile/api";
 import { clearMyProfile } from "@/features/profile/my-profile";
 import { adaID, fullProfile } from "@/features/profile/test-profiles";
@@ -13,6 +14,10 @@ import Page from "./page";
 
 jest.mock("@/features/profile/api");
 jest.mock("@/features/auth/session");
+jest.mock("@/features/feed/api", () => ({
+  ...jest.requireActual("@/features/feed/api"),
+  getFeed: jest.fn(),
+}));
 jest.mock("@/features/recommendation/api", () => ({
   ...jest.requireActual("@/features/recommendation/api"),
   getPeopleRecommendations: jest.fn(),
@@ -34,6 +39,7 @@ beforeEach(() => {
     user: { id: adaID, email: "ada@example.org", fullName: "Ada Lovelace", role: "researcher" },
   });
   mockGetProjects.mockResolvedValue(projectRecs([]));
+  jest.mocked(getFeed).mockResolvedValue({ ok: true, data: { items: [], nextCursor: null } });
 });
 afterEach(() => {
   // No act() or other React warnings while the page loads.
@@ -62,9 +68,10 @@ describe("Home page", () => {
     expect(await within(profile).findByRole("link", { name: "Ada Lovelace" })).toBeTruthy();
     expect(profile.querySelector(`img[src="${photoUrl}"]`)).toBeTruthy();
 
-    // The composer is disabled and the feed is empty: no posts.
+    // The composer waits for text, and the feed is empty: no posts.
     expect((within(feed).getByRole("button", { name: "Post" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(within(feed).getByText(/Your feed is empty for now/)).toBeTruthy();
+    expect(await within(feed).findByText(/Your feed is empty for now/)).toBeTruthy();
+    expect(getFeed).toHaveBeenCalledWith(undefined);
     expect(screen.queryAllByRole("article")).toHaveLength(0);
 
     // The top 3 of the one request, the link to all 10, then the compact footer.

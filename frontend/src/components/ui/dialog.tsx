@@ -14,8 +14,9 @@ type DialogProps = {
   returnFocusId?: string;
   // placement "sheet" anchors the dialog to the bottom of the screen at full width, as the
   // phone filter sheets do; "side" is a full-height panel at the right edge, a bottom sheet
-  // under 640 pixels; "center" (the default) is the usual card in the middle.
-  placement?: "center" | "sheet" | "side";
+  // under 640 pixels; "full" fills the screen, as the phone composer does (Home_m.html);
+  // "center" (the default) is the usual card in the middle.
+  placement?: "center" | "sheet" | "side" | "full";
   // initialFocusId is the element that gets the focus on open, in place of the first field.
   initialFocusId?: string;
   children: ReactNode;
@@ -30,6 +31,7 @@ type DialogProps = {
 const placementClass = {
   center: "m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl rounded-card-lg",
   sheet: "mx-0 mt-auto mb-0 max-h-[85dvh] w-full max-w-none rounded-t-card-lg",
+  full: "m-0 h-dvh max-h-dvh w-full max-w-none rounded-none",
   side: "my-0 mr-0 ml-auto h-dvh max-h-dvh w-full max-w-md rounded-l-card-lg max-[640px]:mx-0 max-[640px]:mt-auto max-[640px]:h-auto max-[640px]:max-h-[85dvh] max-[640px]:max-w-none max-[640px]:rounded-none max-[640px]:rounded-t-card-lg",
 };
 

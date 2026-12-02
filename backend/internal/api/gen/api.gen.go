@@ -3854,7 +3854,9 @@ type PersonSearchResultMatchedOn string
 
 // Post defines model for Post.
 type Post struct {
-	// Attachments The post's attachments in order (FR-8.7); `[]` when none.
+	// Attachments The post's attachments in order (FR-8.7); `[]` when none. Only the author sees an
+	// attachment that is not `clean` (pending its scan, or found infected, or failed);
+	// every other viewer sees only the clean ones, so a post may show fewer to them.
 	Attachments []PostAttachment `json:"attachments"`
 	Author      ProjectPerson    `json:"author"`
 
@@ -4036,7 +4038,9 @@ type PostSearchPageMode string
 
 // PostSearchResult defines model for PostSearchResult.
 type PostSearchResult struct {
-	// Attachments The post's attachments in order (FR-8.7); `[]` when none.
+	// Attachments The post's attachments in order (FR-8.7); `[]` when none. Only the author sees an
+	// attachment that is not `clean` (pending its scan, or found infected, or failed);
+	// every other viewer sees only the clean ones, so a post may show fewer to them.
 	Attachments []PostAttachment `json:"attachments"`
 	Author      ProjectPerson    `json:"author"`
 
