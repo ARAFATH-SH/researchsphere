@@ -64,13 +64,19 @@ type FeedDeps struct {
 	VectorCache domain.QueryVectorCache
 	AITimeout   time.Duration
 	Logger      *slog.Logger
+	// Attachments (FR-8.7): a nil Store or Objects turns them off.
+	Attachments domain.AttachmentDeps
+	// Previews (FR-8.8): a nil Store turns them off; a nil Fetcher queues but never fetches.
+	Previews PreviewDeps
+	Now      func() time.Time
 }
 
 // FeedService handles posts, likes, comments and their reports (FR-8, FR-15.2) and post
 // search (AI-5.3).
 type FeedService struct {
-	d  FeedDeps
-	ai searchAI
+	d    FeedDeps
+	ai   searchAI
+	wake chan struct{} // tells the preview worker a preview was queued
 }
 
 // searchAI is the state hybrid search keeps between calls.
@@ -97,7 +103,10 @@ func NewFeed(d FeedDeps) *FeedService {
 	if d.AITimeout <= 0 {
 		d.AITimeout = DefaultSearchAITimeout
 	}
-	return &FeedService{d: d}
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	return &FeedService{d: d, wake: make(chan struct{}, 1)}
 }
 
 // CleanText trims a body and checks it is plain text: 1 to maxLen characters, valid UTF-8,
@@ -180,13 +189,18 @@ func (s *FeedService) checkLink(ctx context.Context, authorID string, l *domain.
 	return nil
 }
 
-// CreatePost publishes a post (FR-8.1). Checks run in this order: *SuspendedError, the body
-// and the link (*InvalidFieldError), *RateLimitedError.
-func (s *FeedService) CreatePost(ctx context.Context, authorID, body string, link *domain.LinkRef) (domain.Post, error) {
+// CreatePost publishes a post (FR-8.1) with its attachments (FR-8.7). Checks run in this
+// order: *SuspendedError, the body, the link and the attachment IDs (*InvalidFieldError,
+// ErrInvalidAttachment), *RateLimitedError; then in the transaction the link and the
+// attachments again. The first web address of the body is queued for its preview (FR-8.8).
+func (s *FeedService) CreatePost(ctx context.Context, authorID, body string, link *domain.LinkRef, attachmentIDs []string) (domain.Post, error) {
 	if err := s.refuseSuspended(ctx, authorID); err != nil {
 		return domain.Post{}, err
 	}
-	text, ok := CleanText(body, MaxPostLength)
+	if err := s.checkAttachmentIDs(attachmentIDs); err != nil {
+		return domain.Post{}, err
+	}
+	text, ok := cleanPostBody(body, len(attachmentIDs) > 0)
 	if !ok {
 		return domain.Post{}, &domain.InvalidFieldError{Field: "body"}
 	}
@@ -196,6 +210,7 @@ func (s *FeedService) CreatePost(ctx context.Context, authorID, body string, lin
 	if err := s.checkLimit(ctx, s.d.Limits.Posts, authorID, PostsPerDay); err != nil {
 		return domain.Post{}, err
 	}
+	preview := FirstLink(text)
 	var id string
 	err := s.d.Tx.InTx(ctx, func(ctx context.Context) error {
 		if err := s.refuseSuspended(ctx, authorID); err != nil {
@@ -205,25 +220,49 @@ func (s *FeedService) CreatePost(ctx context.Context, authorID, body string, lin
 			return err
 		}
 		var err error
-		id, err = s.d.Store.CreatePost(ctx, domain.NewPost{AuthorID: authorID, Body: text, Link: link})
-		return err
+		id, err = s.d.Store.CreatePost(ctx, domain.NewPost{
+			AuthorID: authorID, Body: text, Link: link, HasAttachments: len(attachmentIDs) > 0, PreviewURL: preview,
+		})
+		if err != nil {
+			return err
+		}
+		if len(attachmentIDs) > 0 {
+			if err := s.attach(ctx, authorID, id, attachmentIDs, true); err != nil {
+				return err
+			}
+		}
+		return s.queuePreview(ctx, preview)
 	})
 	if err != nil {
 		return domain.Post{}, err
 	}
 	s.record(ctx, s.d.Limits.Posts, authorID, FeedWindow)
+	s.wakePreviews(preview)
 	return s.Post(ctx, authorID, id)
 }
 
-// UpdatePost edits the author's own post (FR-8.5). ErrNotFound for anyone else's post and for
-// a deleted or removed one.
+// cleanPostBody is CleanText, except that a post with attachments may have no text.
+func cleanPostBody(body string, hasAttachments bool) (string, bool) {
+	if hasAttachments && strings.TrimSpace(body) == "" {
+		return "", true
+	}
+	return CleanText(body, MaxPostLength)
+}
+
+// UpdatePost edits the author's own post (FR-8.5): its text, link and attachments (FR-8.7).
+// ErrNotFound for anyone else's post and for a deleted or removed one.
 func (s *FeedService) UpdatePost(ctx context.Context, authorID, postID string, e domain.PostEdit) (domain.Post, error) {
 	if err := s.refuseSuspended(ctx, authorID); err != nil {
 		return domain.Post{}, err
 	}
+	if e.SetAttachments {
+		if err := s.checkAttachmentIDs(e.AttachmentIDs); err != nil {
+			return domain.Post{}, err
+		}
+	}
 	var text *string
 	if e.Body != nil {
-		t, ok := CleanText(*e.Body, MaxPostLength)
+		t, ok := cleanPostBody(*e.Body, true) // emptiness is judged below, with the attachments
 		if !ok {
 			return domain.Post{}, &domain.InvalidFieldError{Field: "body"}
 		}
@@ -235,6 +274,7 @@ func (s *FeedService) UpdatePost(ctx context.Context, authorID, postID string, e
 	if err := s.checkLimit(ctx, s.d.Limits.Edits, authorID, EditsPerDay); err != nil {
 		return domain.Post{}, err
 	}
+	var preview *string
 	err := s.d.Tx.InTx(ctx, func(ctx context.Context) error {
 		if err := s.refuseSuspended(ctx, authorID); err != nil {
 			return err
@@ -243,26 +283,44 @@ func (s *FeedService) UpdatePost(ctx context.Context, authorID, postID string, e
 		if err != nil {
 			return err
 		}
-		body, link := own.Body, own.Link
+		u := domain.PostUpdate{Body: own.Body, Link: own.Link, HasAttachments: own.HasAttachments}
 		if text != nil {
-			body = *text
+			u.Body = *text
 		}
 		if e.SetLink {
-			link = e.Link
-			if err := s.checkLink(ctx, authorID, link); err != nil {
+			u.Link = e.Link
+			if err := s.checkLink(ctx, authorID, u.Link); err != nil {
 				return err
 			}
 		}
-		return s.d.Store.UpdatePost(ctx, own.ID, body, link)
+		if e.SetAttachments {
+			u.HasAttachments = len(e.AttachmentIDs) > 0
+		}
+		if u.Body == "" && !u.HasAttachments {
+			return &domain.InvalidFieldError{Field: "body"}
+		}
+		preview = FirstLink(u.Body)
+		u.PreviewURL = preview
+		if err := s.d.Store.UpdatePost(ctx, own.ID, u); err != nil {
+			return err
+		}
+		if e.SetAttachments {
+			if err := s.attach(ctx, authorID, own.ID, e.AttachmentIDs, false); err != nil {
+				return err
+			}
+		}
+		return s.queuePreview(ctx, preview)
 	})
 	if err != nil {
 		return domain.Post{}, err
 	}
 	s.record(ctx, s.d.Limits.Edits, authorID, FeedWindow)
+	s.wakePreviews(preview)
 	return s.Post(ctx, authorID, postID)
 }
 
-// DeletePost soft-deletes the author's own post (FR-8.5) and takes back its notifications.
+// DeletePost soft-deletes the author's own post (FR-8.5), takes back its notifications and
+// deletes its attachments, whose objects go once the transaction commits.
 func (s *FeedService) DeletePost(ctx context.Context, authorID, postID string) error {
 	if err := s.refuseSuspended(ctx, authorID); err != nil {
 		return err
@@ -277,6 +335,13 @@ func (s *FeedService) DeletePost(ctx context.Context, authorID, postID string) e
 		}
 		if err := s.d.Store.DeletePost(ctx, own.ID); err != nil {
 			return err
+		}
+		if own.HasAttachments && s.d.Attachments.Store != nil {
+			keys, err := s.d.Attachments.Store.SetAttachments(ctx, own.ID, nil)
+			if err != nil {
+				return err
+			}
+			s.d.Attachments.Remover.RemoveAfterCommit(ctx, keys)
 		}
 		return s.d.Notifier.PostGone(ctx, own.ID)
 	})

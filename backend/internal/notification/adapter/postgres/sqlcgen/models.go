@@ -30,6 +30,7 @@ const (
 	NotificationTypeProjectOwnershipTransferred NotificationType = "project_ownership_transferred"
 	NotificationTypePostRemoved                 NotificationType = "post_removed"
 	NotificationTypeCommentRemoved              NotificationType = "comment_removed"
+	NotificationTypePostAttachmentBlocked       NotificationType = "post_attachment_blocked"
 )
 
 func (e *NotificationType) Scan(src interface{}) error {

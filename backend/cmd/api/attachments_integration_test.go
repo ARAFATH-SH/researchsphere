@@ -67,7 +67,7 @@ func (f *fakeClamd) Scan(_ context.Context, r io.Reader) (mediadomain.ScanVerdic
 func (e mediaEnv) worker(scanner mediadomain.VirusScanner) *mediausecase.ScanWorker {
 	logger := slog.New(slog.DiscardHandler)
 	return mediausecase.NewScanWorker(mediapg.NewStore(e.pool), postgres.NewTransactor(e.pool), scanObjects{files: e.files}, e.files,
-		scanner, scanListener{messaging: e.messaging, notifications: e.notifier, logger: logger}, logger)
+		scanner, scanListener{messaging: e.messaging, feed: e.feed, notifications: e.notifier, logger: logger}, logger)
 }
 
 // scanAll runs the worker until nothing is left to scan.

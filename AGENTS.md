@@ -159,7 +159,10 @@ do not rename them.
 ## Conventions
 
 - **Go:** one application (modular monolith). Modules live in `backend/internal/<module>`: health,
-  then auth, profile, media, social, project, event, notification, messaging, moderation, realtime,
+  then auth, profile, media, social (connections and blocks, and the feed of FR-8: posts, likes,
+  comments, their reports, post attachments and link previews; the previews' page reader is
+  `internal/social/adapter/linkpreview`, which fetches only through `internal/platform/safehttp`),
+  project, event, notification, messaging, moderation, realtime,
   embedding (AI-1: the queue, the worker and the stored vectors), event (FR-14, FR-15.1: venues,
   their research fields, the administrators' changes and audit trail, the file import and the
   automatic import of `docs/venues-sync.md`, whose HTTP feeds are `internal/event/adapter/feeds`), recommendation (AI-2,
@@ -176,7 +179,7 @@ do not rename them.
   | `internal/<module>/usecase` | Business logic | Standard library and its own `domain` |
   | `internal/<module>/adapter/http` | Handlers for the module's operations in `api/gen` | domain, usecase, `platform`, `api/gen` |
   | `internal/<module>/adapter/postgres`, `adapter/redis` | Implementations of the domain interfaces | domain, `platform`, pgx, go-redis |
-  | `internal/platform` | Config, logging, database pool, Redis client, object storage, HTTP server, middleware, error shape | Libraries and `api/gen`; never a module |
+  | `internal/platform` | Config, logging, database pool, Redis client, object storage, HTTP server, middleware, error shape; `safehttp`, the only client for addresses users give (FR-8.8: public addresses only, checked on every redirect and dialled as checked) | Libraries and `api/gen`; never a module |
   | `internal/api/gen` | Code generated from `docs/openapi.yaml` (do not edit) | |
   | `cmd/api` | The only place that wires modules and platform together | Everything |
 

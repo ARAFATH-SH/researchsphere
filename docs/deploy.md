@@ -33,6 +33,23 @@ Figures go from the browser straight to the bucket with a presigned POST (FR-12.
 Migration 000036 needs no command. Its down migration deletes figures over 5 MB, as the old
 limit cannot hold them.
 
+## Post attachments and link previews (from migrations 000046 to 000048)
+
+Post attachments (FR-8.7) use the figure upload path, so the bucket's CORS and clamd's limits
+above apply as they are; link previews (FR-8.8) make the API fetch web pages (`docs/decisions.md`
+2026-12-03). Before the release that applies 000046:
+
+- **Limits.** `POST_IMAGE_MAX_BYTES` (10M), `POST_FILE_MAX_BYTES` (20M), `POST_UPLOAD_BYTES_PER_DAY`
+  (200M), `POST_STORAGE_PER_USER_BYTES` (1G) and `POST_UPLOADS_PER_HOUR` (30) are optional; the
+  API refuses to start with a file limit above `CLAMAV_MAX_BYTES` or 100M.
+- **Outbound HTTP.** The API now connects to public web servers on ports 80 and 443 for previews.
+  It refuses private and metadata addresses itself; an egress firewall that allows only those
+  ports to the internet is a good second line. With no outbound access, posts just show no cards.
+
+Migrations 000046 to 000048 need no command. 000046's down migration deletes every post
+attachment and link preview (their objects are queued for deletion) and gives posts that had
+only attachments a placeholder text.
+
 ## Real-time editing: the sync server (from migration 000037)
 
 Slice 22 adds the sync server (`sync/`, `docs/sync.md`). Migration 000037 needs no command.

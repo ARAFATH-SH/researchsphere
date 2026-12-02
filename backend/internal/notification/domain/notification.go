@@ -65,6 +65,9 @@ const (
 	// comment. System notifications; the list carries the reason (Item.Reason).
 	TypePostRemoved    Type = "post_removed"
 	TypeCommentRemoved Type = "comment_removed"
+	// TypePostAttachmentBlocked: the malware scan found something in a file the recipient
+	// attached to a post (FR-8.7); the file is gone. A system notification about the post.
+	TypePostAttachmentBlocked Type = "post_attachment_blocked"
 )
 
 // Subject kinds: what a notification's SubjectID names.
@@ -142,6 +145,10 @@ var Registry = map[Type]Spec{
 		SubjectKind: SubjectComment,
 		Link:        func(Notification) string { return "/feed" },
 		ShowsReason: true,
+	},
+	TypePostAttachmentBlocked: {
+		SubjectKind: SubjectPost,
+		Link:        func(n Notification) string { return "/posts/" + n.SubjectID },
 	},
 }
 

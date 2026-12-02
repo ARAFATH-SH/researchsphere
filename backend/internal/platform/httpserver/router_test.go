@@ -676,6 +676,30 @@ func (fakeAPI) GetPostReport(context.Context, gen.GetPostReportRequestObject) (g
 	return nil, nil
 }
 
+func (fakeAPI) StartPostAttachmentUpload(context.Context, gen.StartPostAttachmentUploadRequestObject) (gen.StartPostAttachmentUploadResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) CompletePostAttachmentUpload(context.Context, gen.CompletePostAttachmentUploadRequestObject) (gen.CompletePostAttachmentUploadResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) GetPostAttachment(context.Context, gen.GetPostAttachmentRequestObject) (gen.GetPostAttachmentResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) ViewPostAttachmentPdf(context.Context, gen.ViewPostAttachmentPdfRequestObject) (gen.ViewPostAttachmentPdfResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) GetLinkPreviewImage(context.Context, gen.GetLinkPreviewImageRequestObject) (gen.GetLinkPreviewImageResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) GetReportedPostAttachment(context.Context, gen.GetReportedPostAttachmentRequestObject) (gen.GetReportedPostAttachmentResponseObject, error) {
+	return nil, nil
+}
+
 func (fakeAPI) ResolvePostReport(context.Context, gen.ResolvePostReportRequestObject) (gen.ResolvePostReportResponseObject, error) {
 	return nil, nil
 }
@@ -1240,8 +1264,8 @@ func TestContractDecidesWhichOperationsNeedASession(t *testing.T) {
 
 func TestRoutes(t *testing.T) {
 	got := Routes()
-	if len(got) != 196 {
-		t.Errorf("Routes() returned %d routes, want the 196 operations in the contract: %v", len(got), got)
+	if len(got) != 202 {
+		t.Errorf("Routes() returned %d routes, want the 202 operations in the contract: %v", len(got), got)
 	}
 	seen := map[string]bool{}
 	for _, p := range got {

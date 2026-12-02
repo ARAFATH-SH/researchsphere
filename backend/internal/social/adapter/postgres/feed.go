@@ -95,7 +95,8 @@ func (s *FeedStore) CreatePost(ctx context.Context, p domain.NewPost) (string, e
 	if err != nil {
 		return "", err
 	}
-	id, err := s.q(ctx).InsertPost(ctx, sqlcgen.InsertPostParams{AuthorID: author, Body: p.Body, PublicationID: pub, ProjectID: proj})
+	id, err := s.q(ctx).InsertPost(ctx, sqlcgen.InsertPostParams{AuthorID: author, Body: p.Body, PublicationID: pub, ProjectID: proj,
+		HasAttachments: p.HasAttachments, PreviewUrl: text(p.PreviewURL)})
 	if err != nil {
 		return "", fmt.Errorf("create post: %w", err)
 	}
@@ -116,7 +117,7 @@ func (s *FeedStore) LockOwnPost(ctx context.Context, postID, authorID string) (d
 	if err != nil {
 		return domain.OwnPost{}, fmt.Errorf("lock post: %w", err)
 	}
-	p := domain.OwnPost{ID: r.ID.String(), AuthorID: r.AuthorID.String(), Body: r.Body}
+	p := domain.OwnPost{ID: r.ID.String(), AuthorID: r.AuthorID.String(), Body: r.Body, HasAttachments: r.HasAttachments}
 	switch {
 	case r.PublicationID.Valid:
 		p.Link = &domain.LinkRef{Kind: domain.LinkPublication, ID: r.PublicationID.String()}
@@ -126,17 +127,18 @@ func (s *FeedStore) LockOwnPost(ctx context.Context, postID, authorID string) (d
 	return p, nil
 }
 
-// UpdatePost changes the text and the link and marks the post edited.
-func (s *FeedStore) UpdatePost(ctx context.Context, postID, body string, link *domain.LinkRef) error {
+// UpdatePost changes the text, the link and the preview address and marks the post edited.
+func (s *FeedStore) UpdatePost(ctx context.Context, postID string, u domain.PostUpdate) error {
 	id, ok := parseUUID(postID)
 	if !ok {
 		return domain.ErrNotFound
 	}
-	pub, proj, err := linkIDs(link)
+	pub, proj, err := linkIDs(u.Link)
 	if err != nil {
 		return err
 	}
-	if err := s.q(ctx).UpdatePost(ctx, sqlcgen.UpdatePostParams{ID: id, Body: body, PublicationID: pub, ProjectID: proj}); err != nil {
+	if err := s.q(ctx).UpdatePost(ctx, sqlcgen.UpdatePostParams{ID: id, Body: u.Body, PublicationID: pub, ProjectID: proj,
+		HasAttachments: u.HasAttachments, PreviewUrl: text(u.PreviewURL)}); err != nil {
 		return fmt.Errorf("update post: %w", err)
 	}
 	return nil
@@ -197,9 +199,37 @@ func (s *FeedStore) cards(ctx context.Context, q *sqlcgen.Queries, viewer pgtype
 		if r.LinkKind != "" && r.LinkTitle != "" && r.LinkID.Valid {
 			p.Link = &domain.PostLink{Kind: domain.LinkKind(r.LinkKind), ID: r.LinkID.String(), Title: r.LinkTitle}
 		}
+		if r.PreviewTitle.Valid && r.PreviewUrl.Valid {
+			p.Preview = &domain.LinkPreview{URL: r.PreviewUrl.String, Title: r.PreviewTitle.String,
+				SiteName: textPtr(r.PreviewSiteName), Description: textPtr(r.PreviewDescription), HasImage: r.PreviewHasImage}
+		}
 		out = append(out, p)
 	}
-	return out, nil
+	return out, s.withAttachments(ctx, q, out)
+}
+
+// withAttachments fills in the posts' attachments, in order.
+func (s *FeedStore) withAttachments(ctx context.Context, q *sqlcgen.Queries, posts []domain.Post) error {
+	if len(posts) == 0 {
+		return nil
+	}
+	ids := make([]pgtype.UUID, 0, len(posts))
+	for _, p := range posts {
+		if u, ok := parseUUID(p.ID); ok {
+			ids = append(ids, u)
+		}
+	}
+	byPost, err := attachmentsOf(ctx, q, ids)
+	if err != nil {
+		return err
+	}
+	for i := range posts {
+		posts[i].Attachments = byPost[posts[i].ID]
+		if posts[i].Attachments == nil {
+			posts[i].Attachments = []domain.PostAttachment{}
+		}
+	}
+	return nil
 }
 
 // cursorParams turns a cursor into query parameters; a cursor whose ID is not a UUID is
@@ -498,6 +528,14 @@ func (s *FeedStore) Report(ctx context.Context, reportID string) (domain.PostRep
 			ID: r.CommentID.String(), Body: r.CommentBody.String, CreatedAt: r.CommentCreatedAt.Time,
 			DeletedAt: timePtr(r.CommentDeletedAt), RemovedAt: timePtr(r.CommentRemovedAt), RemovalReason: textPtr(r.CommentRemovalReason),
 		}
+	}
+	byPost, err := attachmentsOf(ctx, s.q(ctx), []pgtype.UUID{r.PostID})
+	if err != nil {
+		return domain.PostReportDetail{}, err
+	}
+	d.Attachments = byPost[r.PostID.String()]
+	if d.Attachments == nil {
+		d.Attachments = []domain.PostAttachment{}
 	}
 	return d, nil
 }

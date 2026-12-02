@@ -218,8 +218,6 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 	fileChecks := mediausecase.NewAttachments(images, imaging.Codec{})
 	messaging.UseFiles(messagingusecase.FileDeps{Intake: fileIntake{media: fileChecks}, Objects: files})
 	go messaging.RunAttachmentPurge(ctx, attachmentPurgeInterval)
-	go mediausecase.NewScanWorker(mediaStore, postgres.NewTransactor(pool), scanObjects{files: files}, files, clamav.New(cfg.ClamAVAddr, cfg.ClamAVMaxBytes),
-		scanListener{messaging: messaging, notifications: notifications, logger: logger}, logger).Run(ctx)
 
 	lookups := profileredis.New(rdb)
 	defer func() { _ = lookups.Close() }()
@@ -270,8 +268,16 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 		embedder: feedQueryEmbedder{q: queryEmbedder{ai: ai}},
 		vectors:  feedQueryVectors{cache: lookups.QueryVectors()},
 		timeout:  cfg.SearchAITimeout,
-	}, logger)
+	}, postFeed{pool: pool, rdb: rdb, files: files, images: images, cfg: cfg}, logger)
 	reasons.feed = feed
+	// Post attachments (FR-8.7) never attached expire; link previews (FR-8.8) are fetched by
+	// the server only, through the safe client.
+	go feed.RunAttachmentSweep(ctx, uploadSweepInterval)
+	go feed.RunPreviews(ctx)
+	// The malware scan (FR-16.7, FR-12.2, FR-8.7) takes every pending stored file; it tells
+	// messaging and the feed what it found, so it starts once both exist.
+	go mediausecase.NewScanWorker(mediaStore, postgres.NewTransactor(pool), scanObjects{files: files}, files, clamav.New(cfg.ClamAVAddr, cfg.ClamAVMaxBytes),
+		scanListener{messaging: messaging, feed: feed, notifications: notifications, logger: logger}, logger).Run(ctx)
 	moderation.UseContent(moderationContent{feed: feed})
 	// The embedding worker makes profile embeddings from the queue the database triggers
 	// fill (AI-1.5), every 5 s.

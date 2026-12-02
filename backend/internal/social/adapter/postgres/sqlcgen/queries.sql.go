@@ -91,6 +91,21 @@ func (q *Queries) AnyConnectionNameContains(ctx context.Context, arg AnyConnecti
 	return column_1, err
 }
 
+const attachToPost = `-- name: AttachToPost :exec
+UPDATE post_attachments SET post_id = $1, position = $2 WHERE file_id = $3
+`
+
+type AttachToPostParams struct {
+	PostID   pgtype.UUID
+	Position pgtype.Int2
+	FileID   pgtype.UUID
+}
+
+func (q *Queries) AttachToPost(ctx context.Context, arg AttachToPostParams) error {
+	_, err := q.db.Exec(ctx, attachToPost, arg.PostID, arg.Position, arg.FileID)
+	return err
+}
+
 const blockBetween = `-- name: BlockBetween :one
 SELECT EXISTS (SELECT 1 FROM blocks b WHERE b.blocker_id = $1::uuid AND b.blocked_id = $2::uuid)::boolean AS by_me,
        EXISTS (SELECT 1 FROM blocks b WHERE b.blocker_id = $2::uuid AND b.blocked_id = $1::uuid)::boolean AS by_them
@@ -164,6 +179,62 @@ func (q *Queries) CancelRequest(ctx context.Context, arg CancelRequestParams) (p
 	var receiver_id pgtype.UUID
 	err := row.Scan(&receiver_id)
 	return receiver_id, err
+}
+
+const claimLinkPreviews = `-- name: ClaimLinkPreviews :many
+UPDATE link_previews l
+SET lease_until = now() + make_interval(secs => $1::double precision), lease_token = gen_random_uuid()
+WHERE l.id IN (
+    SELECT x.id FROM link_previews x
+    WHERE x.status = 'pending' AND (x.lease_until IS NULL OR x.lease_until < now())
+    ORDER BY x.created_at
+    LIMIT $2
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING l.id, l.url, l.lease_token::uuid AS lease_token
+`
+
+type ClaimLinkPreviewsParams struct {
+	LeaseSeconds float64
+	MaxRows      int32
+}
+
+type ClaimLinkPreviewsRow struct {
+	ID         pgtype.UUID
+	Url        string
+	LeaseToken pgtype.UUID
+}
+
+func (q *Queries) ClaimLinkPreviews(ctx context.Context, arg ClaimLinkPreviewsParams) ([]ClaimLinkPreviewsRow, error) {
+	rows, err := q.db.Query(ctx, claimLinkPreviews, arg.LeaseSeconds, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClaimLinkPreviewsRow
+	for rows.Next() {
+		var i ClaimLinkPreviewsRow
+		if err := rows.Scan(&i.ID, &i.Url, &i.LeaseToken); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const claimPostUpload = `-- name: ClaimPostUpload :execrows
+DELETE FROM post_uploads WHERE id = $1
+`
+
+func (q *Queries) ClaimPostUpload(ctx context.Context, id pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, claimPostUpload, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const commentCards = `-- name: CommentCards :many
@@ -420,6 +491,121 @@ func (q *Queries) DeleteLike(ctx context.Context, arg DeleteLikeParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const deleteStoredFile = `-- name: DeleteStoredFile :exec
+DELETE FROM stored_files WHERE id = $1
+`
+
+func (q *Queries) DeleteStoredFile(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteStoredFile, id)
+	return err
+}
+
+const deleteStoredFileReturningKey = `-- name: DeleteStoredFileReturningKey :one
+DELETE FROM stored_files WHERE id = $1 RETURNING object_key
+`
+
+func (q *Queries) DeleteStoredFileReturningKey(ctx context.Context, id pgtype.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, deleteStoredFileReturningKey, id)
+	var object_key string
+	err := row.Scan(&object_key)
+	return object_key, err
+}
+
+const detachPostAttachments = `-- name: DetachPostAttachments :many
+WITH gone AS (
+    DELETE FROM post_attachments
+    WHERE post_id = $1 AND NOT (file_id = ANY ($2::uuid[]))
+    RETURNING file_id, display_file_id
+)
+SELECT f.object_key FROM stored_files f
+WHERE f.id IN (SELECT file_id FROM gone UNION ALL SELECT display_file_id FROM gone WHERE display_file_id IS NOT NULL)
+`
+
+type DetachPostAttachmentsParams struct {
+	PostID pgtype.UUID
+	Keep   []pgtype.UUID
+}
+
+// Deletes the post's attachments not among keep; their trigger deletes the stored files and
+// queues the objects, which this returns for deleting after the commit.
+func (q *Queries) DetachPostAttachments(ctx context.Context, arg DetachPostAttachmentsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, detachPostAttachments, arg.PostID, arg.Keep)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var object_key string
+		if err := rows.Scan(&object_key); err != nil {
+			return nil, err
+		}
+		items = append(items, object_key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ensureLinkPreview = `-- name: EnsureLinkPreview :exec
+INSERT INTO link_previews (url) VALUES ($1)
+ON CONFLICT (url) DO UPDATE SET status = 'pending'
+WHERE link_previews.status <> 'pending' AND link_previews.fetched_at < now() - interval '24 hours'
+`
+
+// Queues the address, or queues it again when its last fetch is over a day old.
+func (q *Queries) EnsureLinkPreview(ctx context.Context, url string) error {
+	_, err := q.db.Exec(ctx, ensureLinkPreview, url)
+	return err
+}
+
+const expirePostAttachments = `-- name: ExpirePostAttachments :many
+WITH gone AS (
+    DELETE FROM post_attachments
+    WHERE file_id IN (SELECT x.file_id FROM post_attachments x
+                      WHERE x.post_id IS NULL AND x.expires_at < now()
+                      ORDER BY x.expires_at LIMIT $1 FOR UPDATE SKIP LOCKED)
+    RETURNING file_id, display_file_id
+)
+SELECT f.object_key FROM stored_files f
+WHERE f.id IN (SELECT file_id FROM gone UNION ALL SELECT display_file_id FROM gone WHERE display_file_id IS NOT NULL)
+`
+
+func (q *Queries) ExpirePostAttachments(ctx context.Context, maxRows int32) ([]string, error) {
+	rows, err := q.db.Query(ctx, expirePostAttachments, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var object_key string
+		if err := rows.Scan(&object_key); err != nil {
+			return nil, err
+		}
+		items = append(items, object_key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const expirePostUploads = `-- name: ExpirePostUploads :execrows
+DELETE FROM post_uploads
+WHERE id IN (SELECT u.id FROM post_uploads u WHERE u.expires_at < now()
+             ORDER BY u.expires_at LIMIT $1 FOR UPDATE SKIP LOCKED)
+`
+
+func (q *Queries) ExpirePostUploads(ctx context.Context, maxRows int32) (int64, error) {
+	result, err := q.db.Exec(ctx, expirePostUploads, maxRows)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const feedPostIDs = `-- name: FeedPostIDs :many
 SELECT p.id
 FROM posts p
@@ -537,6 +723,57 @@ func (q *Queries) FindPerson(ctx context.Context, id pgtype.UUID) (FindPersonRow
 	return i, err
 }
 
+const finishLinkPreview = `-- name: FinishLinkPreview :exec
+UPDATE link_previews
+SET status = $1, title = $2, site_name = $3,
+    description = $4, image_file_id = $5,
+    fetched_at = now(), lease_until = NULL, lease_token = NULL
+WHERE id = $6
+`
+
+type FinishLinkPreviewParams struct {
+	Status      string
+	Title       pgtype.Text
+	SiteName    pgtype.Text
+	Description pgtype.Text
+	ImageFileID pgtype.UUID
+	ID          pgtype.UUID
+}
+
+func (q *Queries) FinishLinkPreview(ctx context.Context, arg FinishLinkPreviewParams) error {
+	_, err := q.db.Exec(ctx, finishLinkPreview,
+		arg.Status,
+		arg.Title,
+		arg.SiteName,
+		arg.Description,
+		arg.ImageFileID,
+		arg.ID,
+	)
+	return err
+}
+
+const infectedPostAttachment = `-- name: InfectedPostAttachment :one
+SELECT a.post_id, coalesce(d.object_key, '')::text AS display_key, a.display_file_id
+FROM post_attachments a
+LEFT JOIN stored_files d ON d.id = a.display_file_id
+WHERE a.file_id = $1
+FOR UPDATE OF a
+`
+
+type InfectedPostAttachmentRow struct {
+	PostID        pgtype.UUID
+	DisplayKey    string
+	DisplayFileID pgtype.UUID
+}
+
+// The attachment of an infected file, with its display copy, which goes now.
+func (q *Queries) InfectedPostAttachment(ctx context.Context, fileID pgtype.UUID) (InfectedPostAttachmentRow, error) {
+	row := q.db.QueryRow(ctx, infectedPostAttachment, fileID)
+	var i InfectedPostAttachmentRow
+	err := row.Scan(&i.PostID, &i.DisplayKey, &i.DisplayFileID)
+	return i, err
+}
+
 const insertComment = `-- name: InsertComment :one
 INSERT INTO post_comments (post_id, author_id, body) VALUES ($1, $2, $3)
 RETURNING id
@@ -573,16 +810,18 @@ func (q *Queries) InsertLike(ctx context.Context, arg InsertLikeParams) (int64, 
 }
 
 const insertPost = `-- name: InsertPost :one
-INSERT INTO posts (author_id, body, publication_id, project_id)
-VALUES ($1, $2, $3, $4)
+INSERT INTO posts (author_id, body, publication_id, project_id, has_attachments, preview_url)
+VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING id
 `
 
 type InsertPostParams struct {
-	AuthorID      pgtype.UUID
-	Body          string
-	PublicationID pgtype.UUID
-	ProjectID     pgtype.UUID
+	AuthorID       pgtype.UUID
+	Body           string
+	PublicationID  pgtype.UUID
+	ProjectID      pgtype.UUID
+	HasAttachments bool
+	PreviewUrl     pgtype.Text
 }
 
 func (q *Queries) InsertPost(ctx context.Context, arg InsertPostParams) (pgtype.UUID, error) {
@@ -591,10 +830,88 @@ func (q *Queries) InsertPost(ctx context.Context, arg InsertPostParams) (pgtype.
 		arg.Body,
 		arg.PublicationID,
 		arg.ProjectID,
+		arg.HasAttachments,
+		arg.PreviewUrl,
 	)
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertPostAttachment = `-- name: InsertPostAttachment :exec
+INSERT INTO post_attachments (file_id, uploader_id, display_file_id, kind, name, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertPostAttachmentParams struct {
+	FileID        pgtype.UUID
+	UploaderID    pgtype.UUID
+	DisplayFileID pgtype.UUID
+	Kind          string
+	Name          string
+	ExpiresAt     pgtype.Timestamptz
+}
+
+func (q *Queries) InsertPostAttachment(ctx context.Context, arg InsertPostAttachmentParams) error {
+	_, err := q.db.Exec(ctx, insertPostAttachment,
+		arg.FileID,
+		arg.UploaderID,
+		arg.DisplayFileID,
+		arg.Kind,
+		arg.Name,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
+const insertPostAttachmentDownload = `-- name: InsertPostAttachmentDownload :exec
+INSERT INTO post_report_attachment_downloads (report_id, file_id, admin_id) VALUES ($1, $2, $3)
+`
+
+type InsertPostAttachmentDownloadParams struct {
+	ReportID pgtype.UUID
+	FileID   pgtype.UUID
+	AdminID  pgtype.UUID
+}
+
+func (q *Queries) InsertPostAttachmentDownload(ctx context.Context, arg InsertPostAttachmentDownloadParams) error {
+	_, err := q.db.Exec(ctx, insertPostAttachmentDownload, arg.ReportID, arg.FileID, arg.AdminID)
+	return err
+}
+
+const insertPostFile = `-- name: InsertPostFile :exec
+INSERT INTO stored_files (id, owner_user_id, purpose, object_key, content_type, size_bytes, width, height,
+                          scan_status, scanned_at)
+VALUES ($1, $2, $3, $4, $5, $6,
+        $7, $8, $9,
+        CASE WHEN $9::text = 'clean' THEN now() END)
+`
+
+type InsertPostFileParams struct {
+	ID          pgtype.UUID
+	OwnerUserID pgtype.UUID
+	Purpose     string
+	ObjectKey   string
+	ContentType string
+	SizeBytes   int64
+	Width       pgtype.Int4
+	Height      pgtype.Int4
+	ScanStatus  string
+}
+
+func (q *Queries) InsertPostFile(ctx context.Context, arg InsertPostFileParams) error {
+	_, err := q.db.Exec(ctx, insertPostFile,
+		arg.ID,
+		arg.OwnerUserID,
+		arg.Purpose,
+		arg.ObjectKey,
+		arg.ContentType,
+		arg.SizeBytes,
+		arg.Width,
+		arg.Height,
+		arg.ScanStatus,
+	)
+	return err
 }
 
 const insertPostReport = `-- name: InsertPostReport :one
@@ -628,6 +945,39 @@ func (q *Queries) InsertPostReport(ctx context.Context, arg InsertPostReportPara
 	var i InsertPostReportRow
 	err := row.Scan(&i.ID, &i.CreatedAt)
 	return i, err
+}
+
+const insertPostUpload = `-- name: InsertPostUpload :one
+
+INSERT INTO post_uploads (user_id, object_key, kind, name, size_bytes, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id
+`
+
+type InsertPostUploadParams struct {
+	UserID    pgtype.UUID
+	ObjectKey string
+	Kind      string
+	Name      string
+	SizeBytes int64
+	ExpiresAt pgtype.Timestamptz
+}
+
+// ---------------------------------------------------------------------------
+// Post attachments (FR-8.7) and link previews (FR-8.8); docs/decisions.md 2026-12-03.
+// ---------------------------------------------------------------------------
+func (q *Queries) InsertPostUpload(ctx context.Context, arg InsertPostUploadParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, insertPostUpload,
+		arg.UserID,
+		arg.ObjectKey,
+		arg.Kind,
+		arg.Name,
+		arg.SizeBytes,
+		arg.ExpiresAt,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const listBlocks = `-- name: ListBlocks :many
@@ -912,6 +1262,49 @@ func (q *Queries) ListSent(ctx context.Context, arg ListSentParams) ([]ListSentR
 	return items, nil
 }
 
+const lockAttachable = `-- name: LockAttachable :many
+SELECT a.file_id, a.kind
+FROM post_attachments a
+JOIN stored_files f ON f.id = a.file_id
+WHERE a.file_id = ANY ($1::uuid[]) AND a.uploader_id = $2
+  AND ((a.post_id IS NULL AND a.expires_at > now()) OR a.post_id = $3::uuid)
+  AND f.scan_status IN ('pending', 'clean')
+FOR UPDATE OF a
+`
+
+type LockAttachableParams struct {
+	Ids      []pgtype.UUID
+	AuthorID pgtype.UUID
+	PostID   pgtype.UUID
+}
+
+type LockAttachableRow struct {
+	FileID pgtype.UUID
+	Kind   string
+}
+
+// The author's attachments among ids that a post may take: unattached and unexpired, or
+// already on this post; never one the scan refused.
+func (q *Queries) LockAttachable(ctx context.Context, arg LockAttachableParams) ([]LockAttachableRow, error) {
+	rows, err := q.db.Query(ctx, lockAttachable, arg.Ids, arg.AuthorID, arg.PostID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockAttachableRow
+	for rows.Next() {
+		var i LockAttachableRow
+		if err := rows.Scan(&i.FileID, &i.Kind); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockComment = `-- name: LockComment :one
 SELECT c.id, c.post_id, c.author_id, p.author_id AS post_author_id
 FROM post_comments c
@@ -947,6 +1340,22 @@ func (q *Queries) LockComment(ctx context.Context, arg LockCommentParams) (LockC
 	return i, err
 }
 
+const lockLeasedPreview = `-- name: LockLeasedPreview :one
+SELECT image_file_id FROM link_previews WHERE id = $1 AND lease_token = $2 AND status = 'pending' FOR UPDATE
+`
+
+type LockLeasedPreviewParams struct {
+	ID         pgtype.UUID
+	LeaseToken pgtype.UUID
+}
+
+func (q *Queries) LockLeasedPreview(ctx context.Context, arg LockLeasedPreviewParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockLeasedPreview, arg.ID, arg.LeaseToken)
+	var image_file_id pgtype.UUID
+	err := row.Scan(&image_file_id)
+	return image_file_id, err
+}
+
 const lockMembership = `-- name: LockMembership :one
 SELECT project_id FROM project_members
 WHERE user_id = $1 AND project_id = $2
@@ -967,7 +1376,7 @@ func (q *Queries) LockMembership(ctx context.Context, arg LockMembershipParams) 
 }
 
 const lockOwnPost = `-- name: LockOwnPost :one
-SELECT id, author_id, body, publication_id, project_id
+SELECT id, author_id, body, publication_id, project_id, has_attachments
 FROM posts
 WHERE id = $1 AND author_id = $2 AND deleted_at IS NULL AND removed_at IS NULL
 FOR UPDATE
@@ -979,11 +1388,12 @@ type LockOwnPostParams struct {
 }
 
 type LockOwnPostRow struct {
-	ID            pgtype.UUID
-	AuthorID      pgtype.UUID
-	Body          string
-	PublicationID pgtype.UUID
-	ProjectID     pgtype.UUID
+	ID             pgtype.UUID
+	AuthorID       pgtype.UUID
+	Body           string
+	PublicationID  pgtype.UUID
+	ProjectID      pgtype.UUID
+	HasAttachments bool
 }
 
 func (q *Queries) LockOwnPost(ctx context.Context, arg LockOwnPostParams) (LockOwnPostRow, error) {
@@ -995,6 +1405,7 @@ func (q *Queries) LockOwnPost(ctx context.Context, arg LockOwnPostParams) (LockO
 		&i.Body,
 		&i.PublicationID,
 		&i.ProjectID,
+		&i.HasAttachments,
 	)
 	return i, err
 }
@@ -1069,6 +1480,123 @@ func (q *Queries) LockPostReport(ctx context.Context, id pgtype.UUID) (LockPostR
 	return i, err
 }
 
+const pendingPostUploadBytes = `-- name: PendingPostUploadBytes :one
+SELECT coalesce(sum(size_bytes), 0)::bigint
+FROM post_uploads
+WHERE user_id = $1 AND created_at >= $2
+`
+
+type PendingPostUploadBytesParams struct {
+	UserID pgtype.UUID
+	Since  pgtype.Timestamptz
+}
+
+func (q *Queries) PendingPostUploadBytes(ctx context.Context, arg PendingPostUploadBytesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, pendingPostUploadBytes, arg.UserID, arg.Since)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const postAttachmentFile = `-- name: PostAttachmentFile :one
+SELECT a.file_id, a.kind, a.name, f.content_type, f.object_key, f.scan_status, f.size_bytes,
+       coalesce(d.object_key, '')::text AS display_key, coalesce(d.content_type, '')::text AS display_content_type
+FROM post_attachments a
+JOIN stored_files f ON f.id = a.file_id
+LEFT JOIN stored_files d ON d.id = a.display_file_id
+WHERE a.post_id = $1 AND a.file_id = $2
+`
+
+type PostAttachmentFileParams struct {
+	PostID pgtype.UUID
+	FileID pgtype.UUID
+}
+
+type PostAttachmentFileRow struct {
+	FileID             pgtype.UUID
+	Kind               string
+	Name               string
+	ContentType        string
+	ObjectKey          string
+	ScanStatus         string
+	SizeBytes          int64
+	DisplayKey         string
+	DisplayContentType string
+}
+
+func (q *Queries) PostAttachmentFile(ctx context.Context, arg PostAttachmentFileParams) (PostAttachmentFileRow, error) {
+	row := q.db.QueryRow(ctx, postAttachmentFile, arg.PostID, arg.FileID)
+	var i PostAttachmentFileRow
+	err := row.Scan(
+		&i.FileID,
+		&i.Kind,
+		&i.Name,
+		&i.ContentType,
+		&i.ObjectKey,
+		&i.ScanStatus,
+		&i.SizeBytes,
+		&i.DisplayKey,
+		&i.DisplayContentType,
+	)
+	return i, err
+}
+
+const postAttachmentsOf = `-- name: PostAttachmentsOf :many
+SELECT a.post_id::uuid AS post_id, a.file_id, a.kind, a.name, f.size_bytes, f.content_type, f.scan_status,
+       d.width AS display_width, d.height AS display_height, f.width, f.height
+FROM post_attachments a
+JOIN stored_files f ON f.id = a.file_id
+LEFT JOIN stored_files d ON d.id = a.display_file_id
+WHERE a.post_id = ANY ($1::uuid[])
+ORDER BY a.post_id, a.position
+`
+
+type PostAttachmentsOfRow struct {
+	PostID        pgtype.UUID
+	FileID        pgtype.UUID
+	Kind          string
+	Name          string
+	SizeBytes     int64
+	ContentType   string
+	ScanStatus    string
+	DisplayWidth  pgtype.Int4
+	DisplayHeight pgtype.Int4
+	Width         pgtype.Int4
+	Height        pgtype.Int4
+}
+
+func (q *Queries) PostAttachmentsOf(ctx context.Context, postIds []pgtype.UUID) ([]PostAttachmentsOfRow, error) {
+	rows, err := q.db.Query(ctx, postAttachmentsOf, postIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PostAttachmentsOfRow
+	for rows.Next() {
+		var i PostAttachmentsOfRow
+		if err := rows.Scan(
+			&i.PostID,
+			&i.FileID,
+			&i.Kind,
+			&i.Name,
+			&i.SizeBytes,
+			&i.ContentType,
+			&i.ScanStatus,
+			&i.DisplayWidth,
+			&i.DisplayHeight,
+			&i.Width,
+			&i.Height,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const postCards = `-- name: PostCards :many
 SELECT p.id, p.author_id, p.body, p.created_at, p.edited_at,
        coalesce(ap.full_name, '')::text AS author_name, ap.headline AS author_headline,
@@ -1097,10 +1625,13 @@ SELECT p.id, p.author_id, p.body, p.created_at, p.edited_at,
           AND cu.email_verified_at IS NOT NULL AND (cu.suspended_at IS NULL OR cu.suspended_until <= now())
           AND NOT EXISTS (SELECT 1 FROM blocks b
                           WHERE (b.blocker_id = c.author_id AND b.blocked_id = $1::uuid)
-                             OR (b.blocker_id = $1::uuid AND b.blocked_id = c.author_id)))::int AS comment_count
+                             OR (b.blocker_id = $1::uuid AND b.blocked_id = c.author_id)))::int AS comment_count,
+       lp.url AS preview_url, lp.title AS preview_title, lp.site_name AS preview_site_name,
+       lp.description AS preview_description, (lp.image_file_id IS NOT NULL)::boolean AS preview_has_image
 FROM posts p
 JOIN users a ON a.id = p.author_id
 LEFT JOIN profiles ap ON ap.user_id = p.author_id
+LEFT JOIN link_previews lp ON lp.url = p.preview_url AND lp.title IS NOT NULL
 WHERE p.id = ANY ($2::uuid[])
   AND p.deleted_at IS NULL AND p.removed_at IS NULL
   AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
@@ -1119,21 +1650,26 @@ type PostCardsParams struct {
 }
 
 type PostCardsRow struct {
-	ID                pgtype.UUID
-	AuthorID          pgtype.UUID
-	Body              string
-	CreatedAt         pgtype.Timestamptz
-	EditedAt          pgtype.Timestamptz
-	AuthorName        string
-	AuthorHeadline    pgtype.Text
-	AuthorInstitution pgtype.Text
-	AuthorPhoto       pgtype.UUID
-	LinkKind          string
-	LinkID            pgtype.UUID
-	LinkTitle         string
-	LikeCount         int32
-	LikedByMe         bool
-	CommentCount      int32
+	ID                 pgtype.UUID
+	AuthorID           pgtype.UUID
+	Body               string
+	CreatedAt          pgtype.Timestamptz
+	EditedAt           pgtype.Timestamptz
+	AuthorName         string
+	AuthorHeadline     pgtype.Text
+	AuthorInstitution  pgtype.Text
+	AuthorPhoto        pgtype.UUID
+	LinkKind           string
+	LinkID             pgtype.UUID
+	LinkTitle          string
+	LikeCount          int32
+	LikedByMe          bool
+	CommentCount       int32
+	PreviewUrl         pgtype.Text
+	PreviewTitle       pgtype.Text
+	PreviewSiteName    pgtype.Text
+	PreviewDescription pgtype.Text
+	PreviewHasImage    bool
 }
 
 // The posts among ids that viewer_id may see, with their author, link, counts and the
@@ -1166,6 +1702,11 @@ func (q *Queries) PostCards(ctx context.Context, arg PostCardsParams) ([]PostCar
 			&i.LikeCount,
 			&i.LikedByMe,
 			&i.CommentCount,
+			&i.PreviewUrl,
+			&i.PreviewTitle,
+			&i.PreviewSiteName,
+			&i.PreviewDescription,
+			&i.PreviewHasImage,
 		); err != nil {
 			return nil, err
 		}
@@ -1215,6 +1756,26 @@ func (q *Queries) PostLikes(ctx context.Context, arg PostLikesParams) (PostLikes
 	row := q.db.QueryRow(ctx, postLikes, arg.PostID, arg.ViewerID)
 	var i PostLikesRow
 	err := row.Scan(&i.LikeCount, &i.LikedByMe)
+	return i, err
+}
+
+const postPreviewImageKey = `-- name: PostPreviewImageKey :one
+SELECT f.object_key, f.content_type
+FROM posts p
+JOIN link_previews l ON l.url = p.preview_url AND l.title IS NOT NULL
+JOIN stored_files f ON f.id = l.image_file_id
+WHERE p.id = $1
+`
+
+type PostPreviewImageKeyRow struct {
+	ObjectKey   string
+	ContentType string
+}
+
+func (q *Queries) PostPreviewImageKey(ctx context.Context, postID pgtype.UUID) (PostPreviewImageKeyRow, error) {
+	row := q.db.QueryRow(ctx, postPreviewImageKey, postID)
+	var i PostPreviewImageKeyRow
+	err := row.Scan(&i.ObjectKey, &i.ContentType)
 	return i, err
 }
 
@@ -1334,6 +1895,89 @@ func (q *Queries) PostReports(ctx context.Context, arg PostReportsParams) ([]Pos
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const postStorageUsed = `-- name: PostStorageUsed :one
+SELECT coalesce(sum(size_bytes), 0)::bigint
+FROM stored_files
+WHERE owner_user_id = $1 AND purpose IN ('post_attachment', 'post_display') AND scan_status <> 'infected'
+`
+
+func (q *Queries) PostStorageUsed(ctx context.Context, userID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, postStorageUsed, userID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const postUpload = `-- name: PostUpload :one
+SELECT id, user_id, object_key, kind, name, size_bytes, expires_at
+FROM post_uploads
+WHERE id = $1 AND user_id = $2 AND expires_at > now()
+`
+
+type PostUploadParams struct {
+	ID     pgtype.UUID
+	UserID pgtype.UUID
+}
+
+type PostUploadRow struct {
+	ID        pgtype.UUID
+	UserID    pgtype.UUID
+	ObjectKey string
+	Kind      string
+	Name      string
+	SizeBytes int64
+	ExpiresAt pgtype.Timestamptz
+}
+
+func (q *Queries) PostUpload(ctx context.Context, arg PostUploadParams) (PostUploadRow, error) {
+	row := q.db.QueryRow(ctx, postUpload, arg.ID, arg.UserID)
+	var i PostUploadRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.ObjectKey,
+		&i.Kind,
+		&i.Name,
+		&i.SizeBytes,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
+const purgeLinkPreviews = `-- name: PurgeLinkPreviews :many
+WITH gone AS (
+    DELETE FROM link_previews
+    WHERE id IN (SELECT l.id FROM link_previews l
+                 WHERE (l.fetched_at < now() - interval '24 hours'
+                        OR (l.fetched_at IS NULL AND l.created_at < now() - interval '24 hours'))
+                   AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.preview_url = l.url
+                                   AND p.deleted_at IS NULL AND p.removed_at IS NULL)
+                 LIMIT $1 FOR UPDATE SKIP LOCKED)
+    RETURNING image_file_id
+)
+SELECT f.object_key FROM stored_files f WHERE f.id IN (SELECT image_file_id FROM gone)
+`
+
+func (q *Queries) PurgeLinkPreviews(ctx context.Context, maxRows int32) ([]string, error) {
+	rows, err := q.db.Query(ctx, purgeLinkPreviews, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var object_key string
+		if err := rows.Scan(&object_key); err != nil {
+			return nil, err
+		}
+		items = append(items, object_key)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1469,6 +2113,50 @@ func (q *Queries) RemovePost(ctx context.Context, arg RemovePostParams) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const reportPostAttachmentFile = `-- name: ReportPostAttachmentFile :one
+SELECT a.file_id, a.kind, a.name, f.content_type, f.object_key, f.scan_status, f.size_bytes,
+       coalesce(d.object_key, '')::text AS display_key, coalesce(d.content_type, '')::text AS display_content_type
+FROM post_reports r
+JOIN post_attachments a ON a.post_id = r.post_id
+JOIN stored_files f ON f.id = a.file_id
+LEFT JOIN stored_files d ON d.id = a.display_file_id
+WHERE r.id = $1 AND a.file_id = $2
+`
+
+type ReportPostAttachmentFileParams struct {
+	ReportID pgtype.UUID
+	FileID   pgtype.UUID
+}
+
+type ReportPostAttachmentFileRow struct {
+	FileID             pgtype.UUID
+	Kind               string
+	Name               string
+	ContentType        string
+	ObjectKey          string
+	ScanStatus         string
+	SizeBytes          int64
+	DisplayKey         string
+	DisplayContentType string
+}
+
+func (q *Queries) ReportPostAttachmentFile(ctx context.Context, arg ReportPostAttachmentFileParams) (ReportPostAttachmentFileRow, error) {
+	row := q.db.QueryRow(ctx, reportPostAttachmentFile, arg.ReportID, arg.FileID)
+	var i ReportPostAttachmentFileRow
+	err := row.Scan(
+		&i.FileID,
+		&i.Kind,
+		&i.Name,
+		&i.ContentType,
+		&i.ObjectKey,
+		&i.ScanStatus,
+		&i.SizeBytes,
+		&i.DisplayKey,
+		&i.DisplayContentType,
+	)
+	return i, err
 }
 
 const resolvePostReport = `-- name: ResolvePostReport :exec
@@ -1747,15 +2435,18 @@ func (q *Queries) SoftDeletePost(ctx context.Context, id pgtype.UUID) error {
 
 const updatePost = `-- name: UpdatePost :exec
 UPDATE posts
-SET body = $1, publication_id = $2, project_id = $3, edited_at = now()
-WHERE id = $4
+SET body = $1, publication_id = $2, project_id = $3,
+    has_attachments = $4, preview_url = $5, edited_at = now()
+WHERE id = $6
 `
 
 type UpdatePostParams struct {
-	Body          string
-	PublicationID pgtype.UUID
-	ProjectID     pgtype.UUID
-	ID            pgtype.UUID
+	Body           string
+	PublicationID  pgtype.UUID
+	ProjectID      pgtype.UUID
+	HasAttachments bool
+	PreviewUrl     pgtype.Text
+	ID             pgtype.UUID
 }
 
 func (q *Queries) UpdatePost(ctx context.Context, arg UpdatePostParams) error {
@@ -1763,6 +2454,8 @@ func (q *Queries) UpdatePost(ctx context.Context, arg UpdatePostParams) error {
 		arg.Body,
 		arg.PublicationID,
 		arg.ProjectID,
+		arg.HasAttachments,
+		arg.PreviewUrl,
 		arg.ID,
 	)
 	return err

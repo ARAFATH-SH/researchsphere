@@ -251,19 +251,20 @@ WHERE user_id = @user_id AND project_id = @project_id
 FOR SHARE;
 
 -- name: InsertPost :one
-INSERT INTO posts (author_id, body, publication_id, project_id)
-VALUES (@author_id, @body, sqlc.narg('publication_id'), sqlc.narg('project_id'))
+INSERT INTO posts (author_id, body, publication_id, project_id, has_attachments, preview_url)
+VALUES (@author_id, @body, sqlc.narg('publication_id'), sqlc.narg('project_id'), @has_attachments, sqlc.narg('preview_url'))
 RETURNING id;
 
 -- name: LockOwnPost :one
-SELECT id, author_id, body, publication_id, project_id
+SELECT id, author_id, body, publication_id, project_id, has_attachments
 FROM posts
 WHERE id = @id AND author_id = @author_id AND deleted_at IS NULL AND removed_at IS NULL
 FOR UPDATE;
 
 -- name: UpdatePost :exec
 UPDATE posts
-SET body = @body, publication_id = sqlc.narg('publication_id'), project_id = sqlc.narg('project_id'), edited_at = now()
+SET body = @body, publication_id = sqlc.narg('publication_id'), project_id = sqlc.narg('project_id'),
+    has_attachments = @has_attachments, preview_url = sqlc.narg('preview_url'), edited_at = now()
 WHERE id = @id;
 
 -- name: SoftDeletePost :exec
@@ -302,10 +303,13 @@ SELECT p.id, p.author_id, p.body, p.created_at, p.edited_at,
           AND cu.email_verified_at IS NOT NULL AND (cu.suspended_at IS NULL OR cu.suspended_until <= now())
           AND NOT EXISTS (SELECT 1 FROM blocks b
                           WHERE (b.blocker_id = c.author_id AND b.blocked_id = @viewer_id::uuid)
-                             OR (b.blocker_id = @viewer_id::uuid AND b.blocked_id = c.author_id)))::int AS comment_count
+                             OR (b.blocker_id = @viewer_id::uuid AND b.blocked_id = c.author_id)))::int AS comment_count,
+       lp.url AS preview_url, lp.title AS preview_title, lp.site_name AS preview_site_name,
+       lp.description AS preview_description, (lp.image_file_id IS NOT NULL)::boolean AS preview_has_image
 FROM posts p
 JOIN users a ON a.id = p.author_id
 LEFT JOIN profiles ap ON ap.user_id = p.author_id
+LEFT JOIN link_previews lp ON lp.url = p.preview_url AND lp.title IS NOT NULL
 WHERE p.id = ANY (@ids::uuid[])
   AND p.deleted_at IS NULL AND p.removed_at IS NULL
   AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
@@ -556,3 +560,173 @@ WITH cand AS MATERIALIZED (
     LIMIT @lim
 )
 SELECT post_id FROM cand ORDER BY distance, post_id;
+
+-- ---------------------------------------------------------------------------
+-- Post attachments (FR-8.7) and link previews (FR-8.8); docs/decisions.md 2026-12-03.
+-- ---------------------------------------------------------------------------
+
+-- name: InsertPostUpload :one
+INSERT INTO post_uploads (user_id, object_key, kind, name, size_bytes, expires_at)
+VALUES (@user_id, @object_key, @kind, @name, @size_bytes, @expires_at)
+RETURNING id;
+
+-- name: PostUpload :one
+SELECT id, user_id, object_key, kind, name, size_bytes, expires_at
+FROM post_uploads
+WHERE id = @id AND user_id = @user_id AND expires_at > now();
+
+-- name: ClaimPostUpload :execrows
+DELETE FROM post_uploads WHERE id = @id;
+
+-- name: PostStorageUsed :one
+SELECT coalesce(sum(size_bytes), 0)::bigint
+FROM stored_files
+WHERE owner_user_id = @user_id AND purpose IN ('post_attachment', 'post_display') AND scan_status <> 'infected';
+
+-- name: PendingPostUploadBytes :one
+SELECT coalesce(sum(size_bytes), 0)::bigint
+FROM post_uploads
+WHERE user_id = @user_id AND created_at >= @since;
+
+-- name: InsertPostFile :exec
+INSERT INTO stored_files (id, owner_user_id, purpose, object_key, content_type, size_bytes, width, height,
+                          scan_status, scanned_at)
+VALUES (@id, sqlc.narg('owner_user_id'), @purpose, @object_key, @content_type, @size_bytes,
+        sqlc.narg('width'), sqlc.narg('height'), @scan_status,
+        CASE WHEN @scan_status::text = 'clean' THEN now() END);
+
+-- name: InsertPostAttachment :exec
+INSERT INTO post_attachments (file_id, uploader_id, display_file_id, kind, name, expires_at)
+VALUES (@file_id, @uploader_id, sqlc.narg('display_file_id'), @kind, @name, @expires_at);
+
+-- name: LockAttachable :many
+-- The author's attachments among ids that a post may take: unattached and unexpired, or
+-- already on this post; never one the scan refused.
+SELECT a.file_id, a.kind
+FROM post_attachments a
+JOIN stored_files f ON f.id = a.file_id
+WHERE a.file_id = ANY (@ids::uuid[]) AND a.uploader_id = @author_id
+  AND ((a.post_id IS NULL AND a.expires_at > now()) OR a.post_id = sqlc.narg('post_id')::uuid)
+  AND f.scan_status IN ('pending', 'clean')
+FOR UPDATE OF a;
+
+-- name: DetachPostAttachments :many
+-- Deletes the post's attachments not among keep; their trigger deletes the stored files and
+-- queues the objects, which this returns for deleting after the commit.
+WITH gone AS (
+    DELETE FROM post_attachments
+    WHERE post_id = @post_id AND NOT (file_id = ANY (@keep::uuid[]))
+    RETURNING file_id, display_file_id
+)
+SELECT f.object_key FROM stored_files f
+WHERE f.id IN (SELECT file_id FROM gone UNION ALL SELECT display_file_id FROM gone WHERE display_file_id IS NOT NULL);
+
+-- name: AttachToPost :exec
+UPDATE post_attachments SET post_id = @post_id, position = @position WHERE file_id = @file_id;
+
+-- name: PostAttachmentsOf :many
+SELECT a.post_id::uuid AS post_id, a.file_id, a.kind, a.name, f.size_bytes, f.content_type, f.scan_status,
+       d.width AS display_width, d.height AS display_height, f.width, f.height
+FROM post_attachments a
+JOIN stored_files f ON f.id = a.file_id
+LEFT JOIN stored_files d ON d.id = a.display_file_id
+WHERE a.post_id = ANY (@post_ids::uuid[])
+ORDER BY a.post_id, a.position;
+
+-- name: PostAttachmentFile :one
+SELECT a.file_id, a.kind, a.name, f.content_type, f.object_key, f.scan_status, f.size_bytes,
+       coalesce(d.object_key, '')::text AS display_key, coalesce(d.content_type, '')::text AS display_content_type
+FROM post_attachments a
+JOIN stored_files f ON f.id = a.file_id
+LEFT JOIN stored_files d ON d.id = a.display_file_id
+WHERE a.post_id = @post_id AND a.file_id = @file_id;
+
+-- name: ReportPostAttachmentFile :one
+SELECT a.file_id, a.kind, a.name, f.content_type, f.object_key, f.scan_status, f.size_bytes,
+       coalesce(d.object_key, '')::text AS display_key, coalesce(d.content_type, '')::text AS display_content_type
+FROM post_reports r
+JOIN post_attachments a ON a.post_id = r.post_id
+JOIN stored_files f ON f.id = a.file_id
+LEFT JOIN stored_files d ON d.id = a.display_file_id
+WHERE r.id = @report_id AND a.file_id = @file_id;
+
+-- name: InsertPostAttachmentDownload :exec
+INSERT INTO post_report_attachment_downloads (report_id, file_id, admin_id) VALUES (@report_id, @file_id, @admin_id);
+
+-- name: InfectedPostAttachment :one
+-- The attachment of an infected file, with its display copy, which goes now.
+SELECT a.post_id, coalesce(d.object_key, '')::text AS display_key, a.display_file_id
+FROM post_attachments a
+LEFT JOIN stored_files d ON d.id = a.display_file_id
+WHERE a.file_id = @file_id
+FOR UPDATE OF a;
+
+-- name: DeleteStoredFile :exec
+DELETE FROM stored_files WHERE id = @id;
+
+-- name: ExpirePostUploads :execrows
+DELETE FROM post_uploads
+WHERE id IN (SELECT u.id FROM post_uploads u WHERE u.expires_at < now()
+             ORDER BY u.expires_at LIMIT @max_rows FOR UPDATE SKIP LOCKED);
+
+-- name: ExpirePostAttachments :many
+WITH gone AS (
+    DELETE FROM post_attachments
+    WHERE file_id IN (SELECT x.file_id FROM post_attachments x
+                      WHERE x.post_id IS NULL AND x.expires_at < now()
+                      ORDER BY x.expires_at LIMIT @max_rows FOR UPDATE SKIP LOCKED)
+    RETURNING file_id, display_file_id
+)
+SELECT f.object_key FROM stored_files f
+WHERE f.id IN (SELECT file_id FROM gone UNION ALL SELECT display_file_id FROM gone WHERE display_file_id IS NOT NULL);
+
+-- name: EnsureLinkPreview :exec
+-- Queues the address, or queues it again when its last fetch is over a day old.
+INSERT INTO link_previews (url) VALUES (@url)
+ON CONFLICT (url) DO UPDATE SET status = 'pending'
+WHERE link_previews.status <> 'pending' AND link_previews.fetched_at < now() - interval '24 hours';
+
+-- name: ClaimLinkPreviews :many
+UPDATE link_previews l
+SET lease_until = now() + make_interval(secs => @lease_seconds::double precision), lease_token = gen_random_uuid()
+WHERE l.id IN (
+    SELECT x.id FROM link_previews x
+    WHERE x.status = 'pending' AND (x.lease_until IS NULL OR x.lease_until < now())
+    ORDER BY x.created_at
+    LIMIT @max_rows
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING l.id, l.url, l.lease_token::uuid AS lease_token;
+
+-- name: LockLeasedPreview :one
+SELECT image_file_id FROM link_previews WHERE id = @id AND lease_token = @lease_token AND status = 'pending' FOR UPDATE;
+
+-- name: FinishLinkPreview :exec
+UPDATE link_previews
+SET status = @status, title = sqlc.narg('title'), site_name = sqlc.narg('site_name'),
+    description = sqlc.narg('description'), image_file_id = sqlc.narg('image_file_id'),
+    fetched_at = now(), lease_until = NULL, lease_token = NULL
+WHERE id = @id;
+
+-- name: PostPreviewImageKey :one
+SELECT f.object_key, f.content_type
+FROM posts p
+JOIN link_previews l ON l.url = p.preview_url AND l.title IS NOT NULL
+JOIN stored_files f ON f.id = l.image_file_id
+WHERE p.id = @post_id;
+
+-- name: PurgeLinkPreviews :many
+WITH gone AS (
+    DELETE FROM link_previews
+    WHERE id IN (SELECT l.id FROM link_previews l
+                 WHERE (l.fetched_at < now() - interval '24 hours'
+                        OR (l.fetched_at IS NULL AND l.created_at < now() - interval '24 hours'))
+                   AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.preview_url = l.url
+                                   AND p.deleted_at IS NULL AND p.removed_at IS NULL)
+                 LIMIT @max_rows FOR UPDATE SKIP LOCKED)
+    RETURNING image_file_id
+)
+SELECT f.object_key FROM stored_files f WHERE f.id IN (SELECT image_file_id FROM gone);
+
+-- name: DeleteStoredFileReturningKey :one
+DELETE FROM stored_files WHERE id = @id RETURNING object_key;

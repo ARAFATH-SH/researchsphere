@@ -117,6 +117,12 @@ func (s *Service) AttachmentBlocked(ctx context.Context, conversationID, userID 
 	return s.put(ctx, domain.Notification{RecipientID: userID, Type: domain.TypeAttachmentBlocked, SubjectID: conversationID})
 }
 
+// PostAttachmentBlocked tells userID that the scan found malware in a file of their post
+// postID (FR-8.7), in the scan's transaction.
+func (s *Service) PostAttachmentBlocked(ctx context.Context, postID, userID string) error {
+	return s.put(ctx, domain.Notification{RecipientID: userID, Type: domain.TypePostAttachmentBlocked, SubjectID: postID})
+}
+
 // GroupMembersAdded tells each user that ownerID added them to group conversationID (FR-16.6).
 func (s *Service) GroupMembersAdded(ctx context.Context, conversationID, ownerID string, userIDs []string) error {
 	for _, u := range userIDs {

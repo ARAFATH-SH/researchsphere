@@ -21,7 +21,7 @@ const (
 
 // FeedService is what the feed handlers need from the usecase (FR-8, FR-15.2, AI-5.3).
 type FeedService interface {
-	CreatePost(ctx context.Context, authorID, body string, link *domain.LinkRef) (domain.Post, error)
+	CreatePost(ctx context.Context, authorID, body string, link *domain.LinkRef, attachmentIDs []string) (domain.Post, error)
 	UpdatePost(ctx context.Context, authorID, postID string, e domain.PostEdit) (domain.Post, error)
 	DeletePost(ctx context.Context, authorID, postID string) error
 	Post(ctx context.Context, viewerID, postID string) (domain.Post, error)
@@ -38,6 +38,7 @@ type FeedService interface {
 	Report(ctx context.Context, reportID string) (domain.PostReportDetail, error)
 	ResolveReport(ctx context.Context, adminID, reportID, outcome string, note *string) (domain.PostReport, error)
 	SearchPosts(ctx context.Context, viewerID string, q *string, mode string, page int) (domain.PostSearchResult, error)
+	AttachmentService
 }
 
 // WithFeed serves the feed operations with feed.
@@ -101,7 +102,11 @@ func (h *Handler) CreatePost(ctx context.Context, req gen.CreatePostRequestObjec
 	if req.Body == nil {
 		return gen.CreatePost400JSONResponse{PostInvalidJSONResponse: gen.PostInvalidJSONResponse(badBody)}, nil
 	}
-	p, err := h.feed.CreatePost(ctx, id, req.Body.Body, linkRef(req.Body.Link))
+	body := ""
+	if req.Body.Body != nil {
+		body = *req.Body.Body
+	}
+	p, err := h.feed.CreatePost(ctx, id, body, linkRef(req.Body.Link), attachmentIDs(req.Body.AttachmentIds))
 	var (
 		suspended *domain.SuspendedError
 		field     *domain.InvalidFieldError
@@ -110,6 +115,8 @@ func (h *Handler) CreatePost(ctx context.Context, req gen.CreatePostRequestObjec
 	switch {
 	case errors.As(err, &suspended):
 		return gen.CreatePost403JSONResponse{AccountSuspendedOrForbiddenJSONResponse: suspendedBody(suspended)}, nil
+	case errors.Is(err, domain.ErrInvalidAttachment):
+		return gen.CreatePost400JSONResponse{PostInvalidJSONResponse: gen.PostInvalidJSONResponse(invalidAttachment)}, nil
 	case errors.As(err, &field):
 		return gen.CreatePost400JSONResponse{PostInvalidJSONResponse: gen.PostInvalidJSONResponse(fieldError(field))}, nil
 	case errors.As(err, &lim):
@@ -154,6 +161,9 @@ func (h *Handler) UpdatePost(ctx context.Context, req gen.UpdatePostRequestObjec
 		return gen.UpdatePost400JSONResponse{PostInvalidJSONResponse: gen.PostInvalidJSONResponse(badBody)}, nil
 	}
 	e := domain.PostEdit{Body: req.Body.Body}
+	if req.Body.AttachmentIds != nil {
+		e.SetAttachments, e.AttachmentIDs = true, attachmentIDs(req.Body.AttachmentIds)
+	}
 	if req.Body.Link.IsSpecified() {
 		e.SetLink = true
 		if !req.Body.Link.IsNull() {
@@ -170,6 +180,8 @@ func (h *Handler) UpdatePost(ctx context.Context, req gen.UpdatePostRequestObjec
 	switch {
 	case errors.As(err, &suspended):
 		return gen.UpdatePost403JSONResponse{AccountSuspendedOrForbiddenJSONResponse: suspendedBody(suspended)}, nil
+	case errors.Is(err, domain.ErrInvalidAttachment):
+		return gen.UpdatePost400JSONResponse{PostInvalidJSONResponse: gen.PostInvalidJSONResponse(invalidAttachment)}, nil
 	case errors.As(err, &field):
 		return gen.UpdatePost400JSONResponse{PostInvalidJSONResponse: gen.PostInvalidJSONResponse(fieldError(field))}, nil
 	case errors.As(err, &lim):
@@ -522,7 +534,11 @@ func (h *Handler) GetPostReport(ctx context.Context, req gen.GetPostReportReques
 	if err != nil {
 		return nil, err
 	}
-	out := gen.GetPostReport200JSONResponse{Report: r, Post: post}
+	atts, err := attachmentBodies(d.Attachments)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.GetPostReport200JSONResponse{Report: r, Post: post, Attachments: atts}
 	if d.Comment != nil {
 		c, err := contentBody(*d.Comment)
 		if err != nil {
@@ -601,7 +617,7 @@ func (h *Handler) SearchPosts(ctx context.Context, req gen.SearchPostsRequestObj
 		items = append(items, gen.PostSearchResult{
 			Id: b.Id, Author: b.Author, Body: b.Body, Link: b.Link, LikeCount: b.LikeCount, LikedByMe: b.LikedByMe,
 			CommentCount: b.CommentCount, Edited: b.Edited, EditedAt: b.EditedAt, CreatedAt: b.CreatedAt,
-			MatchedOn: gen.PostSearchResultMatchedOn(p.MatchedOn),
+			MatchedOn: gen.PostSearchResultMatchedOn(p.MatchedOn), Attachments: b.Attachments, LinkPreview: b.LinkPreview,
 		})
 	}
 	return gen.SearchPosts200JSONResponse{Mode: gen.PostSearchPageMode(res.Mode), Items: items, Total: res.Total,
@@ -625,8 +641,16 @@ func postBody(p domain.Post) (gen.Post, error) {
 	if err != nil {
 		return gen.Post{}, err
 	}
+	atts, err := attachmentBodies(p.Attachments)
+	if err != nil {
+		return gen.Post{}, err
+	}
 	b := gen.Post{Id: id, Author: author, Body: p.Body, LikeCount: p.LikeCount, LikedByMe: p.LikedByMe,
-		CommentCount: p.CommentCount, Edited: p.EditedAt != nil, EditedAt: p.EditedAt, CreatedAt: p.CreatedAt}
+		CommentCount: p.CommentCount, Edited: p.EditedAt != nil, EditedAt: p.EditedAt, CreatedAt: p.CreatedAt,
+		Attachments: atts}
+	if v := p.Preview; v != nil {
+		b.LinkPreview = &gen.LinkPreview{Url: v.URL, Title: v.Title, SiteName: v.SiteName, Description: v.Description, HasImage: v.HasImage}
+	}
 	if p.Link != nil {
 		lid, err := uuid(p.Link.ID)
 		if err != nil {

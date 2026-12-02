@@ -785,6 +785,7 @@ const (
 	NotificationTypeConnectionRequestAccepted   NotificationType = "connection_request_accepted"
 	NotificationTypeConnectionRequestReceived   NotificationType = "connection_request_received"
 	NotificationTypeGroupAdded                  NotificationType = "group_added"
+	NotificationTypePostAttachmentBlocked       NotificationType = "post_attachment_blocked"
 	NotificationTypePostComment                 NotificationType = "post_comment"
 	NotificationTypePostLike                    NotificationType = "post_like"
 	NotificationTypePostRemoved                 NotificationType = "post_removed"
@@ -813,6 +814,8 @@ func (e NotificationType) Valid() bool {
 	case NotificationTypeConnectionRequestReceived:
 		return true
 	case NotificationTypeGroupAdded:
+		return true
+	case NotificationTypePostAttachmentBlocked:
 		return true
 	case NotificationTypePostComment:
 		return true
@@ -954,6 +957,81 @@ func (e PersonSearchResultMatchedOn) Valid() bool {
 	}
 }
 
+// Defines values for PostAttachmentContentType.
+const (
+	Applicationpdf                                                       PostAttachmentContentType = "application/pdf"
+	ApplicationvndOpenxmlformatsOfficedocumentPresentationmlPresentation PostAttachmentContentType = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	ApplicationvndOpenxmlformatsOfficedocumentSpreadsheetmlSheet         PostAttachmentContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	ApplicationvndOpenxmlformatsOfficedocumentWordprocessingmlDocument   PostAttachmentContentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	Imagejpeg                                                            PostAttachmentContentType = "image/jpeg"
+	Imagepng                                                             PostAttachmentContentType = "image/png"
+	Imagewebp                                                            PostAttachmentContentType = "image/webp"
+)
+
+// Valid indicates whether the value is a known member of the PostAttachmentContentType enum.
+func (e PostAttachmentContentType) Valid() bool {
+	switch e {
+	case Applicationpdf:
+		return true
+	case ApplicationvndOpenxmlformatsOfficedocumentPresentationmlPresentation:
+		return true
+	case ApplicationvndOpenxmlformatsOfficedocumentSpreadsheetmlSheet:
+		return true
+	case ApplicationvndOpenxmlformatsOfficedocumentWordprocessingmlDocument:
+		return true
+	case Imagejpeg:
+		return true
+	case Imagepng:
+		return true
+	case Imagewebp:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PostAttachmentKind.
+const (
+	PostAttachmentKindFile  PostAttachmentKind = "file"
+	PostAttachmentKindImage PostAttachmentKind = "image"
+)
+
+// Valid indicates whether the value is a known member of the PostAttachmentKind enum.
+func (e PostAttachmentKind) Valid() bool {
+	switch e {
+	case PostAttachmentKindFile:
+		return true
+	case PostAttachmentKindImage:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PostAttachmentStatus.
+const (
+	PostAttachmentStatusClean    PostAttachmentStatus = "clean"
+	PostAttachmentStatusFailed   PostAttachmentStatus = "failed"
+	PostAttachmentStatusInfected PostAttachmentStatus = "infected"
+	PostAttachmentStatusPending  PostAttachmentStatus = "pending"
+)
+
+// Valid indicates whether the value is a known member of the PostAttachmentStatus enum.
+func (e PostAttachmentStatus) Valid() bool {
+	switch e {
+	case PostAttachmentStatusClean:
+		return true
+	case PostAttachmentStatusFailed:
+		return true
+	case PostAttachmentStatusInfected:
+		return true
+	case PostAttachmentStatusPending:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PostLinkType.
 const (
 	PostLinkTypeProject     PostLinkType = "project"
@@ -1059,6 +1137,24 @@ func (e PostSearchResultMatchedOn) Valid() bool {
 	case PostSearchResultMatchedOnMeaning:
 		return true
 	case PostSearchResultMatchedOnText:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PostUploadStartKind.
+const (
+	PostUploadStartKindFile  PostUploadStartKind = "file"
+	PostUploadStartKindImage PostUploadStartKind = "image"
+)
+
+// Valid indicates whether the value is a known member of the PostUploadStartKind enum.
+func (e PostUploadStartKind) Valid() bool {
+	switch e {
+	case PostUploadStartKindFile:
+		return true
+	case PostUploadStartKindImage:
 		return true
 	default:
 		return false
@@ -1806,6 +1902,24 @@ func (e Visibility) Valid() bool {
 	case LoggedIn:
 		return true
 	case OnlyMe:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GetPostAttachmentParamsVariant.
+const (
+	Display  GetPostAttachmentParamsVariant = "display"
+	Original GetPostAttachmentParamsVariant = "original"
+)
+
+// Valid indicates whether the value is a known member of the GetPostAttachmentParamsVariant enum.
+func (e GetPostAttachmentParamsVariant) Valid() bool {
+	switch e {
+	case Display:
+		return true
+	case Original:
 		return true
 	default:
 		return false
@@ -2930,6 +3044,19 @@ type LanguageUpdate struct {
 // LinkKind What a profile link points to; the client shows a label and icon for it.
 type LinkKind string
 
+// LinkPreview The preview card of the first web address in the post (FR-8.8), read by the server
+// from the page's `og:title`, `og:site_name`, `og:description` and `og:image`. Plain
+// text (NFR-8.2). Left out until fetched, and when the page gave no card.
+type LinkPreview struct {
+	Description *string `json:"description"`
+
+	// HasImage The image is at `getLinkPreviewImage`.
+	HasImage bool    `json:"hasImage"`
+	SiteName *string `json:"siteName"`
+	Title    string  `json:"title"`
+	Url      string  `json:"url"`
+}
+
 // LocationType defines model for LocationType.
 type LocationType string
 
@@ -3423,7 +3550,9 @@ type Notification struct {
 	// replaced by their next comment. `post_like`: the actor, the latest to like the
 	// caller's post, liked it; one per post, and `othersCount` says how many others liked
 	// it. `post_removed` / `comment_removed`: an administrator removed the caller's post or
-	// comment; a system notification with `reason`.
+	// comment; a system notification with `reason`. `post_attachment_blocked`: the malware
+	// scan found something in a file the caller attached to a post (FR-8.7); a system
+	// notification, linking to the post.
 	Type NotificationType `json:"type"`
 }
 
@@ -3480,7 +3609,9 @@ type NotificationSubjectType string
 // replaced by their next comment. `post_like`: the actor, the latest to like the
 // caller's post, liked it; one per post, and `othersCount` says how many others liked
 // it. `post_removed` / `comment_removed`: an administrator removed the caller's post or
-// comment; a system notification with `reason`.
+// comment; a system notification with `reason`. `post_attachment_blocked`: the malware
+// scan found something in a file the caller attached to a post (FR-8.7); a system
+// notification, linking to the post.
 type NotificationType string
 
 // NotificationsMarked defines model for NotificationsMarked.
@@ -3723,7 +3854,9 @@ type PersonSearchResultMatchedOn string
 
 // Post defines model for Post.
 type Post struct {
-	Author ProjectPerson `json:"author"`
+	// Attachments The post's attachments in order (FR-8.7); `[]` when none.
+	Attachments []PostAttachment `json:"attachments"`
+	Author      ProjectPerson    `json:"author"`
 
 	// Body Plain text as the author wrote it. A client shows it as text and may turn web addresses in it into links (NFR-8.2).
 	Body string `json:"body"`
@@ -3745,12 +3878,55 @@ type Post struct {
 	// link, and when the viewer may not see the project (an archived project of which the
 	// viewer is not a member, or one whose owner has blocked the viewer).
 	Link *PostLink `json:"link,omitempty"`
+
+	// LinkPreview The preview card of the first web address in the post (FR-8.8), read by the server
+	// from the page's `og:title`, `og:site_name`, `og:description` and `og:image`. Plain
+	// text (NFR-8.2). Left out until fetched, and when the page gave no card.
+	LinkPreview *LinkPreview `json:"linkPreview,omitempty"`
 }
+
+// PostAttachment defines model for PostAttachment.
+type PostAttachment struct {
+	ContentType PostAttachmentContentType `json:"contentType"`
+	Height      *int                      `json:"height"`
+	Id          openapi_types.UUID        `json:"id"`
+	Kind        PostAttachmentKind        `json:"kind"`
+
+	// Name For display only.
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+
+	// Status Only a clean file is served; an infected one was deleted.
+	Status PostAttachmentStatus `json:"status"`
+
+	// Width An image's width in pixels, as shown upright; null for a file.
+	Width *int `json:"width"`
+}
+
+// PostAttachmentContentType defines model for PostAttachment.ContentType.
+type PostAttachmentContentType string
+
+// PostAttachmentKind defines model for PostAttachment.Kind.
+type PostAttachmentKind string
+
+// PostAttachmentStatus Only a clean file is served; an infected one was deleted.
+type PostAttachmentStatus string
+
+// PostAttachmentIds Attachments in the order to show (FR-8.7): at most 4 images or exactly 1 file, no
+// repeats. On an edit, the post's attachments become exactly these; one left out is
+// deleted.
+type PostAttachmentIds = []openapi_types.UUID
 
 // PostCreate defines model for PostCreate.
 type PostCreate struct {
-	// Body Plain text, 1 to 5,000 characters after trimming (FR-8.1, NFR-8.2).
-	Body string `json:"body"`
+	// AttachmentIds Attachments in the order to show (FR-8.7): at most 4 images or exactly 1 file, no
+	// repeats. On an edit, the post's attachments become exactly these; one left out is
+	// deleted.
+	AttachmentIds *PostAttachmentIds `json:"attachmentIds,omitempty"`
+
+	// Body Plain text, 1 to 5,000 characters after trimming (FR-8.1, NFR-8.2); may be empty or
+	// left out when the post has attachments.
+	Body *string `json:"body,omitempty"`
 
 	// Link One of the author's own works: a publication they confirmed on their profile, or a
 	// project they are a member of (FR-8.1).
@@ -3821,6 +3997,9 @@ type PostReportStatus string
 
 // PostReportDetail defines model for PostReportDetail.
 type PostReportDetail struct {
+	// Attachments The post's attachments, also when it was removed (an author's delete deletes them).
+	Attachments []PostAttachment `json:"attachments"`
+
 	// Comment The reported post or comment as it is now, whatever its state.
 	Comment *ReportedContent `json:"comment,omitempty"`
 
@@ -3857,7 +4036,9 @@ type PostSearchPageMode string
 
 // PostSearchResult defines model for PostSearchResult.
 type PostSearchResult struct {
-	Author ProjectPerson `json:"author"`
+	// Attachments The post's attachments in order (FR-8.7); `[]` when none.
+	Attachments []PostAttachment `json:"attachments"`
+	Author      ProjectPerson    `json:"author"`
 
 	// Body Plain text as the author wrote it. A client shows it as text and may turn web addresses in it into links (NFR-8.2).
 	Body string `json:"body"`
@@ -3880,6 +4061,11 @@ type PostSearchResult struct {
 	// viewer is not a member, or one whose owner has blocked the viewer).
 	Link *PostLink `json:"link,omitempty"`
 
+	// LinkPreview The preview card of the first web address in the post (FR-8.8), read by the server
+	// from the page's `og:title`, `og:site_name`, `og:description` and `og:image`. Plain
+	// text (NFR-8.2). Left out until fetched, and when the page gave no card.
+	LinkPreview *LinkPreview `json:"linkPreview,omitempty"`
+
 	// MatchedOn `text` when the text contains the query; `meaning` when only the meaning search found it.
 	MatchedOn PostSearchResultMatchedOn `json:"matchedOn"`
 }
@@ -3889,8 +4075,42 @@ type PostSearchResultMatchedOn string
 
 // PostUpdate The fields to change (FR-8.5). A missing field keeps its value; `link` null removes the link.
 type PostUpdate struct {
-	Body *string                          `json:"body,omitempty"`
-	Link nullable.Nullable[PostLinkInput] `json:"link,omitempty"`
+	// AttachmentIds Attachments in the order to show (FR-8.7): at most 4 images or exactly 1 file, no
+	// repeats. On an edit, the post's attachments become exactly these; one left out is
+	// deleted.
+	AttachmentIds *PostAttachmentIds               `json:"attachmentIds,omitempty"`
+	Body          *string                          `json:"body,omitempty"`
+	Link          nullable.Nullable[PostLinkInput] `json:"link,omitempty"`
+}
+
+// PostUploadStart defines model for PostUploadStart.
+type PostUploadStart struct {
+	// Kind `image` (JPEG, PNG, WebP) or `file` (PDF, DOCX, PPTX, XLSX).
+	Kind PostUploadStartKind `json:"kind"`
+
+	// Name The file's name, for display only; its extension is set from the content.
+	Name string `json:"name"`
+
+	// Size The file's size in bytes; storage accepts exactly this many.
+	Size int64 `json:"size"`
+}
+
+// PostUploadStartKind `image` (JPEG, PNG, WebP) or `file` (PDF, DOCX, PPTX, XLSX).
+type PostUploadStartKind string
+
+// PostUploadTicket defines model for PostUploadTicket.
+type PostUploadTicket struct {
+	// ExpiresAt Storage refuses the POST after this time.
+	ExpiresAt time.Time `json:"expiresAt"`
+
+	// Fields Form fields to send, in any order, before the file part named `file`.
+	Fields map[string]string `json:"fields"`
+
+	// Id The upload, for `completePostAttachmentUpload`.
+	Id openapi_types.UUID `json:"id"`
+
+	// Url Where to POST the form (the storage service, not the API).
+	Url string `json:"url"`
 }
 
 // PresenceList defines model for PresenceList.
@@ -5935,8 +6155,16 @@ type OrcidRateLimited = Error
 // OrcidUnavailable The shape of every error response (SRS 5.3).
 type OrcidUnavailable = Error
 
+// PostAttachmentTooLarge The `Error` shape. On `storage_limit_reached` it adds `usedBytes` and `limitBytes`,
+// the project's storage as it is now (docs/decisions.md, 2026-11-18); the message
+// names both too. `file_too_large` carries `limitBytes`, the largest figure.
+type PostAttachmentTooLarge = StorageLimitError
+
 // PostInvalid The shape of every error response (SRS 5.3).
 type PostInvalid = Error
+
+// PostUploadRateLimited The shape of every error response (SRS 5.3).
+type PostUploadRateLimited = Error
 
 // ProfileImageStored A stored profile photo or cover image (FR-4.6).
 type ProfileImageStored = ProfileImage
@@ -6206,6 +6434,15 @@ type ListNotificationsParams struct {
 	// 50; a value below 1 gets 400 `bad_request`.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// GetPostAttachmentParams defines parameters for GetPostAttachment.
+type GetPostAttachmentParams struct {
+	// Variant `original` (default) or `display`.
+	Variant *GetPostAttachmentParamsVariant `form:"variant,omitempty" json:"variant,omitempty"`
+}
+
+// GetPostAttachmentParamsVariant defines parameters for GetPostAttachment.
+type GetPostAttachmentParamsVariant string
 
 // ListPostCommentsParams defines parameters for ListPostComments.
 type ListPostCommentsParams struct {
@@ -6582,6 +6819,9 @@ type SendDirectMessageJSONRequestBody = SendDirectMessageRequest
 // CreatePostJSONRequestBody defines body for CreatePost for application/json ContentType.
 type CreatePostJSONRequestBody = PostCreate
 
+// StartPostAttachmentUploadJSONRequestBody defines body for StartPostAttachmentUpload for application/json ContentType.
+type StartPostAttachmentUploadJSONRequestBody = PostUploadStart
+
 // UpdatePostJSONRequestBody defines body for UpdatePost for application/json ContentType.
 type UpdatePostJSONRequestBody = PostUpdate
 
@@ -6719,6 +6959,9 @@ type ServerInterface interface {
 	// GetPostReport Read a report and the reported post or comment as it is now (FR-15.2)
 	// (GET /admin/post-reports/{reportId})
 	GetPostReport(w http.ResponseWriter, r *http.Request, reportId ReportId)
+	// GetReportedPostAttachment Download an attachment of a reported post (FR-8.7, FR-15.2)
+	// (GET /admin/post-reports/{reportId}/attachments/{attachmentId})
+	GetReportedPostAttachment(w http.ResponseWriter, r *http.Request, reportId ReportId, attachmentId AttachmentId)
 	// ResolvePostReport Close a post report with an outcome (FR-15.2)
 	// (POST /admin/post-reports/{reportId}/resolve)
 	ResolvePostReport(w http.ResponseWriter, r *http.Request, reportId ReportId)
@@ -6983,6 +7226,12 @@ type ServerInterface interface {
 	// CreatePost Publish a text post, optionally linked to one of the author's own works (FR-8.1)
 	// (POST /posts)
 	CreatePost(w http.ResponseWriter, r *http.Request)
+	// StartPostAttachmentUpload Start a post attachment upload straight to storage (FR-8.7)
+	// (POST /posts/attachments/uploads)
+	StartPostAttachmentUpload(w http.ResponseWriter, r *http.Request)
+	// CompletePostAttachmentUpload Record a post attachment the browser sent to storage (FR-8.7)
+	// (POST /posts/attachments/uploads/{uploadId}/complete)
+	CompletePostAttachmentUpload(w http.ResponseWriter, r *http.Request, uploadId string)
 	// DeletePost Delete one's own post (FR-8.5)
 	// (DELETE /posts/{postId})
 	DeletePost(w http.ResponseWriter, r *http.Request, postId PostId)
@@ -6992,6 +7241,12 @@ type ServerInterface interface {
 	// UpdatePost Edit one's own post (FR-8.5)
 	// (PATCH /posts/{postId})
 	UpdatePost(w http.ResponseWriter, r *http.Request, postId PostId)
+	// GetPostAttachment Download a post's attachment or an image's display copy (FR-8.7)
+	// (GET /posts/{postId}/attachments/{attachmentId})
+	GetPostAttachment(w http.ResponseWriter, r *http.Request, postId PostId, attachmentId AttachmentId, params GetPostAttachmentParams)
+	// ViewPostAttachmentPdf A post's PDF attachment for the in-app viewer (FR-8.7)
+	// (GET /posts/{postId}/attachments/{attachmentId}/pdf)
+	ViewPostAttachmentPdf(w http.ResponseWriter, r *http.Request, postId PostId, attachmentId AttachmentId)
 	// ListPostComments A post's comments, oldest first (FR-8.4)
 	// (GET /posts/{postId}/comments)
 	ListPostComments(w http.ResponseWriter, r *http.Request, postId PostId, params ListPostCommentsParams)
@@ -7010,6 +7265,9 @@ type ServerInterface interface {
 	// LikePost Like a post (FR-8.3)
 	// (PUT /posts/{postId}/like)
 	LikePost(w http.ResponseWriter, r *http.Request, postId PostId)
+	// GetLinkPreviewImage The image of a post's link preview card (FR-8.8)
+	// (GET /posts/{postId}/link-preview/image)
+	GetLinkPreviewImage(w http.ResponseWriter, r *http.Request, postId PostId)
 	// ReportPost Report a post to the administrators (FR-15.2)
 	// (POST /posts/{postId}/reports)
 	ReportPost(w http.ResponseWriter, r *http.Request, postId PostId)
@@ -7628,6 +7886,47 @@ func (siw *ServerInterfaceWrapper) GetPostReport(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetPostReport(w, r, reportId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetReportedPostAttachment operation middleware
+func (siw *ServerInterfaceWrapper) GetReportedPostAttachment(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "reportId" -------------
+	var reportId ReportId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "reportId", r.PathValue("reportId"), &reportId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "reportId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "attachmentId" -------------
+	var attachmentId AttachmentId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attachmentId", r.PathValue("attachmentId"), &attachmentId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attachmentId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, CookieAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetReportedPostAttachment(w, r, reportId, attachmentId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10514,6 +10813,58 @@ func (siw *ServerInterfaceWrapper) CreatePost(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// StartPostAttachmentUpload operation middleware
+func (siw *ServerInterfaceWrapper) StartPostAttachmentUpload(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, CookieAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartPostAttachmentUpload(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CompletePostAttachmentUpload operation middleware
+func (siw *ServerInterfaceWrapper) CompletePostAttachmentUpload(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "uploadId" -------------
+	var uploadId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "uploadId", r.PathValue("uploadId"), &uploadId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "uploadId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, CookieAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CompletePostAttachmentUpload(w, r, uploadId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeletePost operation middleware
 func (siw *ServerInterfaceWrapper) DeletePost(w http.ResponseWriter, r *http.Request) {
 
@@ -10601,6 +10952,104 @@ func (siw *ServerInterfaceWrapper) UpdatePost(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdatePost(w, r, postId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetPostAttachment operation middleware
+func (siw *ServerInterfaceWrapper) GetPostAttachment(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "postId" -------------
+	var postId PostId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "postId", r.PathValue("postId"), &postId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "postId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "attachmentId" -------------
+	var attachmentId AttachmentId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attachmentId", r.PathValue("attachmentId"), &attachmentId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attachmentId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, CookieAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetPostAttachmentParams
+
+	// ------------- Optional query parameter "variant" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "variant", r.URL.Query(), &params.Variant, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "variant"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "variant", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPostAttachment(w, r, postId, attachmentId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ViewPostAttachmentPdf operation middleware
+func (siw *ServerInterfaceWrapper) ViewPostAttachmentPdf(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "postId" -------------
+	var postId PostId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "postId", r.PathValue("postId"), &postId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "postId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "attachmentId" -------------
+	var attachmentId AttachmentId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "attachmentId", r.PathValue("attachmentId"), &attachmentId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "attachmentId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, CookieAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ViewPostAttachmentPdf(w, r, postId, attachmentId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10827,6 +11276,38 @@ func (siw *ServerInterfaceWrapper) LikePost(w http.ResponseWriter, r *http.Reque
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.LikePost(w, r, postId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetLinkPreviewImage operation middleware
+func (siw *ServerInterfaceWrapper) GetLinkPreviewImage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "postId" -------------
+	var postId PostId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "postId", r.PathValue("postId"), &postId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "postId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, CookieAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetLinkPreviewImage(w, r, postId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -14235,6 +14716,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admin/project-reports/{reportId}/resolve", wrapper.ResolveProjectReport)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/post-reports", wrapper.ListPostReports)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/post-reports/{reportId}", wrapper.GetPostReport)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/admin/post-reports/{reportId}/attachments/{attachmentId}", wrapper.GetReportedPostAttachment)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admin/post-reports/{reportId}/resolve", wrapper.ResolvePostReport)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admin/posts/{postId}/removal", wrapper.RemovePost)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/admin/comments/{commentId}/removal", wrapper.RemoveComment)
@@ -14362,6 +14844,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/join-requests", wrapper.ListMyJoinRequests)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/invitations", wrapper.ListMyInvitations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/posts", wrapper.CreatePost)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/posts/attachments/uploads", wrapper.StartPostAttachmentUpload)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/posts/attachments/uploads/{uploadId}/complete", wrapper.CompletePostAttachmentUpload)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/posts/{postId}/attachments/{attachmentId}", wrapper.GetPostAttachment)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/posts/{postId}/attachments/{attachmentId}/pdf", wrapper.ViewPostAttachmentPdf)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/posts/{postId}/link-preview/image", wrapper.GetLinkPreviewImage)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/posts/{postId}", wrapper.DeletePost)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/posts/{postId}", wrapper.GetPost)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/posts/{postId}", wrapper.UpdatePost)
@@ -14588,7 +15075,18 @@ type OrcidRateLimitedJSONResponse struct {
 
 type OrcidUnavailableJSONResponse Error
 
+type PostAttachmentTooLargeJSONResponse StorageLimitError
+
 type PostInvalidJSONResponse Error
+
+type PostUploadRateLimitedResponseHeaders struct {
+	RetryAfter int
+}
+type PostUploadRateLimitedJSONResponse struct {
+	Body Error
+
+	Headers PostUploadRateLimitedResponseHeaders
+}
 
 type ProfileImageStoredJSONResponse ProfileImage
 
@@ -15494,6 +15992,109 @@ func (response GetPostReport404JSONResponse) VisitGetPostReportResponse(w http.R
 type GetPostReport500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response GetPostReport500JSONResponse) VisitGetPostReportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReportedPostAttachmentRequestObject struct {
+	ReportId     ReportId     `json:"reportId"`
+	AttachmentId AttachmentId `json:"attachmentId"`
+}
+
+type GetReportedPostAttachmentResponseObject interface {
+	VisitGetReportedPostAttachmentResponse(w http.ResponseWriter) error
+}
+
+type GetReportedPostAttachment302Response = AttachmentRedirectResponse
+
+func (response GetReportedPostAttachment302Response) VisitGetReportedPostAttachmentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Location", fmt.Sprint(response.Headers.Location))
+	w.Header().Set("X-Content-Type-Options", fmt.Sprint(response.Headers.XContentTypeOptions))
+	w.WriteHeader(302)
+	return nil
+}
+
+type GetReportedPostAttachment401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetReportedPostAttachment401JSONResponse) VisitGetReportedPostAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReportedPostAttachment403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetReportedPostAttachment403JSONResponse) VisitGetReportedPostAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReportedPostAttachment404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetReportedPostAttachment404JSONResponse) VisitGetReportedPostAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReportedPostAttachment409JSONResponse struct{ AttachmentNotReadyJSONResponse }
+
+func (response GetReportedPostAttachment409JSONResponse) VisitGetReportedPostAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReportedPostAttachment410JSONResponse struct{ AttachmentRemovedJSONResponse }
+
+func (response GetReportedPostAttachment410JSONResponse) VisitGetReportedPostAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(410)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetReportedPostAttachment500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetReportedPostAttachment500JSONResponse) VisitGetReportedPostAttachmentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -22903,6 +23504,257 @@ func (response CreatePost500JSONResponse) VisitCreatePostResponse(w http.Respons
 	return err
 }
 
+type StartPostAttachmentUploadRequestObject struct {
+	Body *StartPostAttachmentUploadJSONRequestBody
+}
+
+type StartPostAttachmentUploadResponseObject interface {
+	VisitStartPostAttachmentUploadResponse(w http.ResponseWriter) error
+}
+
+type StartPostAttachmentUpload201JSONResponse PostUploadTicket
+
+func (response StartPostAttachmentUpload201JSONResponse) VisitStartPostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartPostAttachmentUpload400JSONResponse Error
+
+func (response StartPostAttachmentUpload400JSONResponse) VisitStartPostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartPostAttachmentUpload401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response StartPostAttachmentUpload401JSONResponse) VisitStartPostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartPostAttachmentUpload403JSONResponse struct {
+	AccountSuspendedOrForbiddenJSONResponse
+}
+
+func (response StartPostAttachmentUpload403JSONResponse) VisitStartPostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartPostAttachmentUpload413JSONResponse struct {
+	PostAttachmentTooLargeJSONResponse
+}
+
+func (response StartPostAttachmentUpload413JSONResponse) VisitStartPostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartPostAttachmentUpload429JSONResponse struct {
+	PostUploadRateLimitedJSONResponse
+}
+
+func (response StartPostAttachmentUpload429JSONResponse) VisitStartPostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartPostAttachmentUpload500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response StartPostAttachmentUpload500JSONResponse) VisitStartPostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompletePostAttachmentUploadRequestObject struct {
+	UploadId string `json:"uploadId"`
+}
+
+type CompletePostAttachmentUploadResponseObject interface {
+	VisitCompletePostAttachmentUploadResponse(w http.ResponseWriter) error
+}
+
+type CompletePostAttachmentUpload201JSONResponse PostAttachment
+
+func (response CompletePostAttachmentUpload201JSONResponse) VisitCompletePostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompletePostAttachmentUpload400JSONResponse Error
+
+func (response CompletePostAttachmentUpload400JSONResponse) VisitCompletePostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompletePostAttachmentUpload401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CompletePostAttachmentUpload401JSONResponse) VisitCompletePostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompletePostAttachmentUpload403JSONResponse struct {
+	AccountSuspendedOrForbiddenJSONResponse
+}
+
+func (response CompletePostAttachmentUpload403JSONResponse) VisitCompletePostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompletePostAttachmentUpload404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CompletePostAttachmentUpload404JSONResponse) VisitCompletePostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompletePostAttachmentUpload409JSONResponse Error
+
+func (response CompletePostAttachmentUpload409JSONResponse) VisitCompletePostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompletePostAttachmentUpload413JSONResponse struct {
+	PostAttachmentTooLargeJSONResponse
+}
+
+func (response CompletePostAttachmentUpload413JSONResponse) VisitCompletePostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompletePostAttachmentUpload415JSONResponse Error
+
+func (response CompletePostAttachmentUpload415JSONResponse) VisitCompletePostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(415)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompletePostAttachmentUpload500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response CompletePostAttachmentUpload500JSONResponse) VisitCompletePostAttachmentUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeletePostRequestObject struct {
 	PostId PostId `json:"postId"`
 }
@@ -23154,6 +24006,233 @@ func (response UpdatePost429JSONResponse) VisitUpdatePostResponse(w http.Respons
 type UpdatePost500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response UpdatePost500JSONResponse) VisitUpdatePostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPostAttachmentRequestObject struct {
+	PostId       PostId       `json:"postId"`
+	AttachmentId AttachmentId `json:"attachmentId"`
+	Params       GetPostAttachmentParams
+}
+
+type GetPostAttachmentResponseObject interface {
+	VisitGetPostAttachmentResponse(w http.ResponseWriter) error
+}
+
+type GetPostAttachment302Response = AttachmentRedirectResponse
+
+func (response GetPostAttachment302Response) VisitGetPostAttachmentResponse(w http.ResponseWriter) error {
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Location", fmt.Sprint(response.Headers.Location))
+	w.Header().Set("X-Content-Type-Options", fmt.Sprint(response.Headers.XContentTypeOptions))
+	w.WriteHeader(302)
+	return nil
+}
+
+type GetPostAttachment401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetPostAttachment401JSONResponse) VisitGetPostAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPostAttachment403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetPostAttachment403JSONResponse) VisitGetPostAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPostAttachment404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetPostAttachment404JSONResponse) VisitGetPostAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPostAttachment409JSONResponse struct{ AttachmentNotReadyJSONResponse }
+
+func (response GetPostAttachment409JSONResponse) VisitGetPostAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPostAttachment410JSONResponse struct{ AttachmentRemovedJSONResponse }
+
+func (response GetPostAttachment410JSONResponse) VisitGetPostAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(410)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPostAttachment500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetPostAttachment500JSONResponse) VisitGetPostAttachmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ViewPostAttachmentPdfRequestObject struct {
+	PostId       PostId       `json:"postId"`
+	AttachmentId AttachmentId `json:"attachmentId"`
+}
+
+type ViewPostAttachmentPdfResponseObject interface {
+	VisitViewPostAttachmentPdfResponse(w http.ResponseWriter) error
+}
+
+type ViewPostAttachmentPdf200ResponseHeaders struct {
+	ContentDisposition    string
+	ContentSecurityPolicy string
+	XContentTypeOptions   string
+}
+
+type ViewPostAttachmentPdf200ApplicationpdfResponse struct {
+	Body          io.Reader
+	Headers       ViewPostAttachmentPdf200ResponseHeaders
+	ContentLength int64
+}
+
+func (response ViewPostAttachmentPdf200ApplicationpdfResponse) VisitViewPostAttachmentPdfResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/pdf")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprint(response.Headers.ContentDisposition))
+	w.Header().Set("Content-Security-Policy", fmt.Sprint(response.Headers.ContentSecurityPolicy))
+	w.Header().Set("X-Content-Type-Options", fmt.Sprint(response.Headers.XContentTypeOptions))
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ViewPostAttachmentPdf401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ViewPostAttachmentPdf401JSONResponse) VisitViewPostAttachmentPdfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ViewPostAttachmentPdf403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ViewPostAttachmentPdf403JSONResponse) VisitViewPostAttachmentPdfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ViewPostAttachmentPdf404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ViewPostAttachmentPdf404JSONResponse) VisitViewPostAttachmentPdfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ViewPostAttachmentPdf409JSONResponse struct{ AttachmentNotReadyJSONResponse }
+
+func (response ViewPostAttachmentPdf409JSONResponse) VisitViewPostAttachmentPdfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ViewPostAttachmentPdf410JSONResponse struct{ AttachmentRemovedJSONResponse }
+
+func (response ViewPostAttachmentPdf410JSONResponse) VisitViewPostAttachmentPdfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(410)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ViewPostAttachmentPdf500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response ViewPostAttachmentPdf500JSONResponse) VisitViewPostAttachmentPdfResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -23719,6 +24798,80 @@ func (response LikePost404JSONResponse) VisitLikePostResponse(w http.ResponseWri
 type LikePost500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response LikePost500JSONResponse) VisitLikePostResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLinkPreviewImageRequestObject struct {
+	PostId PostId `json:"postId"`
+}
+
+type GetLinkPreviewImageResponseObject interface {
+	VisitGetLinkPreviewImageResponse(w http.ResponseWriter) error
+}
+
+type GetLinkPreviewImage302Response = AttachmentRedirectResponse
+
+func (response GetLinkPreviewImage302Response) VisitGetLinkPreviewImageResponse(w http.ResponseWriter) error {
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("Location", fmt.Sprint(response.Headers.Location))
+	w.Header().Set("X-Content-Type-Options", fmt.Sprint(response.Headers.XContentTypeOptions))
+	w.WriteHeader(302)
+	return nil
+}
+
+type GetLinkPreviewImage401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetLinkPreviewImage401JSONResponse) VisitGetLinkPreviewImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLinkPreviewImage403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetLinkPreviewImage403JSONResponse) VisitGetLinkPreviewImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLinkPreviewImage404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetLinkPreviewImage404JSONResponse) VisitGetLinkPreviewImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLinkPreviewImage500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetLinkPreviewImage500JSONResponse) VisitGetLinkPreviewImageResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -32141,6 +33294,9 @@ type StrictServerInterface interface {
 	// GetPostReport Read a report and the reported post or comment as it is now (FR-15.2)
 	// (GET /admin/post-reports/{reportId})
 	GetPostReport(ctx context.Context, request GetPostReportRequestObject) (GetPostReportResponseObject, error)
+	// GetReportedPostAttachment Download an attachment of a reported post (FR-8.7, FR-15.2)
+	// (GET /admin/post-reports/{reportId}/attachments/{attachmentId})
+	GetReportedPostAttachment(ctx context.Context, request GetReportedPostAttachmentRequestObject) (GetReportedPostAttachmentResponseObject, error)
 	// ResolvePostReport Close a post report with an outcome (FR-15.2)
 	// (POST /admin/post-reports/{reportId}/resolve)
 	ResolvePostReport(ctx context.Context, request ResolvePostReportRequestObject) (ResolvePostReportResponseObject, error)
@@ -32405,6 +33561,12 @@ type StrictServerInterface interface {
 	// CreatePost Publish a text post, optionally linked to one of the author's own works (FR-8.1)
 	// (POST /posts)
 	CreatePost(ctx context.Context, request CreatePostRequestObject) (CreatePostResponseObject, error)
+	// StartPostAttachmentUpload Start a post attachment upload straight to storage (FR-8.7)
+	// (POST /posts/attachments/uploads)
+	StartPostAttachmentUpload(ctx context.Context, request StartPostAttachmentUploadRequestObject) (StartPostAttachmentUploadResponseObject, error)
+	// CompletePostAttachmentUpload Record a post attachment the browser sent to storage (FR-8.7)
+	// (POST /posts/attachments/uploads/{uploadId}/complete)
+	CompletePostAttachmentUpload(ctx context.Context, request CompletePostAttachmentUploadRequestObject) (CompletePostAttachmentUploadResponseObject, error)
 	// DeletePost Delete one's own post (FR-8.5)
 	// (DELETE /posts/{postId})
 	DeletePost(ctx context.Context, request DeletePostRequestObject) (DeletePostResponseObject, error)
@@ -32414,6 +33576,12 @@ type StrictServerInterface interface {
 	// UpdatePost Edit one's own post (FR-8.5)
 	// (PATCH /posts/{postId})
 	UpdatePost(ctx context.Context, request UpdatePostRequestObject) (UpdatePostResponseObject, error)
+	// GetPostAttachment Download a post's attachment or an image's display copy (FR-8.7)
+	// (GET /posts/{postId}/attachments/{attachmentId})
+	GetPostAttachment(ctx context.Context, request GetPostAttachmentRequestObject) (GetPostAttachmentResponseObject, error)
+	// ViewPostAttachmentPdf A post's PDF attachment for the in-app viewer (FR-8.7)
+	// (GET /posts/{postId}/attachments/{attachmentId}/pdf)
+	ViewPostAttachmentPdf(ctx context.Context, request ViewPostAttachmentPdfRequestObject) (ViewPostAttachmentPdfResponseObject, error)
 	// ListPostComments A post's comments, oldest first (FR-8.4)
 	// (GET /posts/{postId}/comments)
 	ListPostComments(ctx context.Context, request ListPostCommentsRequestObject) (ListPostCommentsResponseObject, error)
@@ -32432,6 +33600,9 @@ type StrictServerInterface interface {
 	// LikePost Like a post (FR-8.3)
 	// (PUT /posts/{postId}/like)
 	LikePost(ctx context.Context, request LikePostRequestObject) (LikePostResponseObject, error)
+	// GetLinkPreviewImage The image of a post's link preview card (FR-8.8)
+	// (GET /posts/{postId}/link-preview/image)
+	GetLinkPreviewImage(ctx context.Context, request GetLinkPreviewImageRequestObject) (GetLinkPreviewImageResponseObject, error)
 	// ReportPost Report a post to the administrators (FR-15.2)
 	// (POST /posts/{postId}/reports)
 	ReportPost(ctx context.Context, request ReportPostRequestObject) (ReportPostResponseObject, error)
@@ -33010,6 +34181,33 @@ func (sh *strictHandler) GetPostReport(w http.ResponseWriter, r *http.Request, r
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetPostReportResponseObject); ok {
 		if err := validResponse.VisitGetPostReportResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetReportedPostAttachment operation middleware
+func (sh *strictHandler) GetReportedPostAttachment(w http.ResponseWriter, r *http.Request, reportId ReportId, attachmentId AttachmentId) {
+	var request GetReportedPostAttachmentRequestObject
+
+	request.ReportId = reportId
+	request.AttachmentId = attachmentId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetReportedPostAttachment(ctx, request.(GetReportedPostAttachmentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetReportedPostAttachment")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetReportedPostAttachmentResponseObject); ok {
+		if err := validResponse.VisitGetReportedPostAttachmentResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -35539,6 +36737,63 @@ func (sh *strictHandler) CreatePost(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// StartPostAttachmentUpload operation middleware
+func (sh *strictHandler) StartPostAttachmentUpload(w http.ResponseWriter, r *http.Request) {
+	var request StartPostAttachmentUploadRequestObject
+
+	var body StartPostAttachmentUploadJSONRequestBody
+	if err := decodeJSONBody(r.Body, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartPostAttachmentUpload(ctx, request.(StartPostAttachmentUploadRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartPostAttachmentUpload")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartPostAttachmentUploadResponseObject); ok {
+		if err := validResponse.VisitStartPostAttachmentUploadResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CompletePostAttachmentUpload operation middleware
+func (sh *strictHandler) CompletePostAttachmentUpload(w http.ResponseWriter, r *http.Request, uploadId string) {
+	var request CompletePostAttachmentUploadRequestObject
+
+	request.UploadId = uploadId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CompletePostAttachmentUpload(ctx, request.(CompletePostAttachmentUploadRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CompletePostAttachmentUpload")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CompletePostAttachmentUploadResponseObject); ok {
+		if err := validResponse.VisitCompletePostAttachmentUploadResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // DeletePost operation middleware
 func (sh *strictHandler) DeletePost(w http.ResponseWriter, r *http.Request, postId PostId) {
 	var request DeletePostRequestObject
@@ -35617,6 +36872,61 @@ func (sh *strictHandler) UpdatePost(w http.ResponseWriter, r *http.Request, post
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdatePostResponseObject); ok {
 		if err := validResponse.VisitUpdatePostResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetPostAttachment operation middleware
+func (sh *strictHandler) GetPostAttachment(w http.ResponseWriter, r *http.Request, postId PostId, attachmentId AttachmentId, params GetPostAttachmentParams) {
+	var request GetPostAttachmentRequestObject
+
+	request.PostId = postId
+	request.AttachmentId = attachmentId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetPostAttachment(ctx, request.(GetPostAttachmentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPostAttachment")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPostAttachmentResponseObject); ok {
+		if err := validResponse.VisitGetPostAttachmentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ViewPostAttachmentPdf operation middleware
+func (sh *strictHandler) ViewPostAttachmentPdf(w http.ResponseWriter, r *http.Request, postId PostId, attachmentId AttachmentId) {
+	var request ViewPostAttachmentPdfRequestObject
+
+	request.PostId = postId
+	request.AttachmentId = attachmentId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ViewPostAttachmentPdf(ctx, request.(ViewPostAttachmentPdfRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ViewPostAttachmentPdf")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ViewPostAttachmentPdfResponseObject); ok {
+		if err := validResponse.VisitViewPostAttachmentPdfResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -35790,6 +37100,32 @@ func (sh *strictHandler) LikePost(w http.ResponseWriter, r *http.Request, postId
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(LikePostResponseObject); ok {
 		if err := validResponse.VisitLikePostResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetLinkPreviewImage operation middleware
+func (sh *strictHandler) GetLinkPreviewImage(w http.ResponseWriter, r *http.Request, postId PostId) {
+	var request GetLinkPreviewImageRequestObject
+
+	request.PostId = postId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetLinkPreviewImage(ctx, request.(GetLinkPreviewImageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetLinkPreviewImage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetLinkPreviewImageResponseObject); ok {
+		if err := validResponse.VisitGetLinkPreviewImageResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

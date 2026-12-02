@@ -80,7 +80,9 @@ var jsonBodyRoutes = []struct {
 	{http.MethodPost, "/api/v1/projects/" + okProjectID + "/files/uploads", "path", `{"path":"a.png","size":"big"}`, "size", "size must be a whole number."},
 	{http.MethodPut, "/api/v1/projects/" + okProjectID + "/files/" + okProjectFileID + "/content", "content", `{"content":"x","version":"2"}`, "version", "version must be a whole number."},
 	// The feed (FR-8, FR-15.2).
-	{http.MethodPost, "/api/v1/posts", "body", `{"body":5}`, "body", "body must be a string."},
+	// body is optional since FR-8.7: a post may have only attachments.
+	{http.MethodPost, "/api/v1/posts", "", `{"body":5}`, "body", "body must be a string."},
+	{http.MethodPost, "/api/v1/posts/attachments/uploads", "kind", `{"kind":"image","name":"a.png","size":"big"}`, "size", "size must be a whole number."},
 	{http.MethodPatch, "/api/v1/posts/" + okUserID, "", `{"body":5}`, "body", "body must be a string."},
 	{http.MethodPost, "/api/v1/posts/" + okUserID + "/comments", "body", `{"body":5}`, "body", "body must be a string."},
 	{http.MethodPost, "/api/v1/posts/" + okUserID + "/reports", "reason", `{"reason":5}`, "reason", "reason must be a string."},

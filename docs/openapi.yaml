@@ -954,6 +954,36 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /admin/post-reports/{reportId}/attachments/{attachmentId}:
+    get:
+      operationId: getReportedPostAttachment
+      summary: Download an attachment of a reported post (FR-8.7, FR-15.2)
+      description: |
+        Needs the access cookie and the platform action "Remove any post or comment"
+        (SRS 2.3). Only an attachment of the report's post, as `getPostReport` lists it, also
+        when the post was removed (an author's delete deletes the files). Every download
+        writes one audit row (administrator, report, file, time). The scan answers and the
+        redirect are those of `getPostAttachment`.
+      tags: [admin]
+      parameters:
+        - $ref: "#/components/parameters/ReportId"
+        - $ref: "#/components/parameters/AttachmentId"
+      responses:
+        "302":
+          $ref: "#/components/responses/AttachmentRedirect"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AttachmentNotReady"
+        "410":
+          $ref: "#/components/responses/AttachmentRemoved"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /admin/post-reports/{reportId}/resolve:
     post:
       operationId: resolvePostReport
@@ -5879,6 +5909,13 @@ paths:
         publication or leaves the project, or it is deleted, the post stays and loses the
         link. Each user may publish 20 posts a day. Checks run in this order: suspended
         (403), body and link (400), rate limit (429).
+
+        `attachmentIds` (FR-8.7) are attachments from `completePostAttachmentUpload`, in the
+        order to show: at most 4 images or exactly 1 file, never both, each the caller's,
+        not attached and not expired, and not infected or failed; else 400
+        `invalid_attachment` with `field: attachmentIds`. With attachments the body may be
+        empty. The first `http://` or `https://` address in the body (FR-8.8) gets a preview
+        card, fetched by the server after the post is saved; the post shows it once fetched.
       tags: [feed]
       requestBody:
         required: true
@@ -5901,6 +5938,240 @@ paths:
           $ref: "#/components/responses/AccountSuspendedOrForbidden"
         "429":
           $ref: "#/components/responses/FeedRateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /posts/attachments/uploads:
+    post:
+      operationId: startPostAttachmentUpload
+      summary: Start a post attachment upload straight to storage (FR-8.7)
+      description: |
+        Needs the access cookie and the platform action "Edit own profile, connect, post,
+        like, comment" (SRS 2.3). The first of two steps, as `startFigureUpload`
+        (docs/decisions.md, 2026-12-03): the file never passes through the API. The answer is
+        a presigned POST: the browser sends `fields`, then the file as the last part named
+        `file`, to `url` before `expiresAt` (15 minutes); storage accepts exactly `size`
+        bytes. Then the browser calls `completePostAttachmentUpload`, within 1 hour.
+
+        Checks, in this order: standing (403 `account_suspended`); the body (400 `bad_request`
+        with `field`: `kind`, `name` empty or over 200 characters, `size` under 1); the upload
+        limit (429 `rate_limited`: `POST_UPLOADS_PER_HOUR`, 30 by default, counted when
+        confirmed, and `POST_UPLOAD_BYTES_PER_DAY`, 200 MB by default); the size (413
+        `file_too_large` with `limitBytes`: `POST_IMAGE_MAX_BYTES`, 10 MB, for an image and
+        `POST_FILE_MAX_BYTES`, 20 MB, for a file); the caller's storage (413
+        `storage_limit_reached` with `usedBytes` and `limitBytes`: the caller's post
+        attachments, their display copies, the uploads of the last 15 minutes and this one
+        would pass `POST_STORAGE_PER_USER_BYTES`, 1 GB by default).
+      tags: [feed]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PostUploadStart"
+      responses:
+        "201":
+          description: Send the file to storage with this presigned POST.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PostUploadTicket"
+        "400":
+          description: "`bad_request` with `field`: `kind`, `name` or `size`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/AccountSuspendedOrForbidden"
+        "413":
+          $ref: "#/components/responses/PostAttachmentTooLarge"
+        "429":
+          $ref: "#/components/responses/PostUploadRateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /posts/attachments/uploads/{uploadId}/complete:
+    post:
+      operationId: completePostAttachmentUpload
+      summary: Record a post attachment the browser sent to storage (FR-8.7)
+      description: |
+        Needs the access cookie and the platform action "Edit own profile, connect, post,
+        like, comment" (SRS 2.3). Only the user who started the upload may complete it, within
+        1 hour; anyone else and an unknown, expired or completed upload get 404 `not_found`.
+        409 `upload_incomplete`: storage has no file for this upload yet.
+
+        The type is **read from the content only** (415 `unsupported_type`): an image is a
+        JPEG, PNG or still WebP; a file is a PDF or an Office Open XML document (DOCX, PPTX,
+        XLSX), never macro-enabled, a template or a slide show, and never an old binary Office
+        file. It must be of the kind the upload named (400 `type_mismatch`). An image whose
+        structure cannot be read, or over 8,000 pixels a side, gets 400 `invalid_image`.
+        **An image is not encoded again**: its metadata is removed losslessly as a figure's
+        is, except that a JPEG or WebP keeps a minimal EXIF holding only its Orientation, so
+        a photo taken sideways still shows upright (GPS, camera, times and all else go). An
+        image also gets a display copy at most 1,600 pixels on its longest side, turned
+        upright. Then the size and the storage again (413 as `startPostAttachmentUpload`).
+
+        The answer is the attachment, `pending` until the malware scan finishes; it is
+        attached by `createPost` or `updatePost` within 24 hours, else deleted.
+      tags: [feed]
+      parameters:
+        - name: uploadId
+          in: path
+          required: true
+          description: The upload's `id`, a UUID declared as a plain string; anything else gets 404.
+          schema:
+            type: string
+      responses:
+        "201":
+          description: The attachment, waiting for its scan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PostAttachment"
+        "400":
+          description: "`type_mismatch` or `invalid_image`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/AccountSuspendedOrForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "`upload_incomplete`: storage has no file for this upload yet."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          $ref: "#/components/responses/PostAttachmentTooLarge"
+        "415":
+          description: "`unsupported_type`: the content is not an allowed image or file."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /posts/{postId}/attachments/{attachmentId}:
+    get:
+      operationId: getPostAttachment
+      summary: Download a post's attachment or an image's display copy (FR-8.7)
+      description: |
+        Needs the access cookie and the platform action "View profiles, search, feed, events
+        and recommendations" (SRS 2.3). Exactly the post's visibility (`getPost`): anyone
+        who may not see the post, and an attachment not on it, get 404 `not_found`. Then the
+        scan decides as for `getAttachment`: 409 `scan_pending` or `scan_failed`, 410
+        `file_removed`. A clean file redirects to a presigned URL valid for 5 minutes whose
+        answer has `Content-Disposition: attachment` and the stored type, so an Office file or
+        PDF is never shown inline (an `<img>` still shows an image). `variant=display` gives an
+        image's display copy (404 for a file).
+      tags: [feed]
+      parameters:
+        - $ref: "#/components/parameters/PostId"
+        - $ref: "#/components/parameters/AttachmentId"
+        - name: variant
+          in: query
+          required: false
+          description: "`original` (default) or `display`."
+          schema:
+            type: string
+            enum: [original, display]
+      responses:
+        "302":
+          $ref: "#/components/responses/AttachmentRedirect"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AttachmentNotReady"
+        "410":
+          $ref: "#/components/responses/AttachmentRemoved"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /posts/{postId}/attachments/{attachmentId}/pdf:
+    get:
+      operationId: viewPostAttachmentPdf
+      summary: A post's PDF attachment for the in-app viewer (FR-8.7)
+      description: |
+        As `getPostAttachment`, for a PDF only (404 for anything else). The API streams the
+        file itself, with the headers of `downloadProjectPdf` (docs/decisions.md, 2026-11-23):
+        `Content-Type: application/pdf`, `Content-Disposition: inline`,
+        `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src
+        'none'; ...`, `Cross-Origin-Resource-Policy: same-origin` and
+        `Cache-Control: private, no-store`. The client renders it with pdf.js with scripting
+        off, as the workspace viewer does.
+      tags: [feed]
+      parameters:
+        - $ref: "#/components/parameters/PostId"
+        - $ref: "#/components/parameters/AttachmentId"
+      responses:
+        "200":
+          description: The PDF.
+          headers:
+            Content-Disposition:
+              required: true
+              schema:
+                type: string
+            X-Content-Type-Options:
+              required: true
+              schema:
+                type: string
+            Content-Security-Policy:
+              required: true
+              schema:
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AttachmentNotReady"
+        "410":
+          $ref: "#/components/responses/AttachmentRemoved"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /posts/{postId}/link-preview/image:
+    get:
+      operationId: getLinkPreviewImage
+      summary: The image of a post's link preview card (FR-8.8)
+      description: |
+        Needs the access cookie and the platform action "View profiles, search, feed, events
+        and recommendations" (SRS 2.3). Exactly the post's visibility; 404 `not_found` also
+        when the post's card has no image. The image was fetched by the server, encoded again
+        and stored by us; it is never loaded from the linked site. Redirects to a presigned
+        URL valid for 5 minutes, as `getPostAttachment`.
+      tags: [feed]
+      parameters:
+        - $ref: "#/components/parameters/PostId"
+      responses:
+        "302":
+          $ref: "#/components/responses/AttachmentRedirect"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -9680,7 +9951,9 @@ components:
         replaced by their next comment. `post_like`: the actor, the latest to like the
         caller's post, liked it; one per post, and `othersCount` says how many others liked
         it. `post_removed` / `comment_removed`: an administrator removed the caller's post or
-        comment; a system notification with `reason`.
+        comment; a system notification with `reason`. `post_attachment_blocked`: the malware
+        scan found something in a file the caller attached to a post (FR-8.7); a system
+        notification, linking to the post.
       enum:
         - connection_request_received
         - connection_request_accepted
@@ -9700,6 +9973,7 @@ components:
         - post_like
         - post_removed
         - comment_removed
+        - post_attachment_blocked
 
     NotificationActor:
       type: object
@@ -11791,14 +12065,124 @@ components:
 
     PostCreate:
       type: object
-      required: [body]
       properties:
         body:
           type: string
-          description: Plain text, 1 to 5,000 characters after trimming (FR-8.1, NFR-8.2).
+          description: |
+            Plain text, 1 to 5,000 characters after trimming (FR-8.1, NFR-8.2); may be empty or
+            left out when the post has attachments.
           maxLength: 5000
         link:
           $ref: "#/components/schemas/PostLinkInput"
+        attachmentIds:
+          $ref: "#/components/schemas/PostAttachmentIds"
+
+    PostAttachmentIds:
+      type: array
+      description: |
+        Attachments in the order to show (FR-8.7): at most 4 images or exactly 1 file, no
+        repeats. On an edit, the post's attachments become exactly these; one left out is
+        deleted.
+      maxItems: 4
+      items:
+        type: string
+        format: uuid
+
+    PostUploadStart:
+      type: object
+      required: [kind, name, size]
+      properties:
+        kind:
+          type: string
+          enum: [image, file]
+          description: "`image` (JPEG, PNG, WebP) or `file` (PDF, DOCX, PPTX, XLSX)."
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: The file's name, for display only; its extension is set from the content.
+        size:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The file's size in bytes; storage accepts exactly this many.
+
+    PostUploadTicket:
+      type: object
+      required: [id, url, fields, expiresAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The upload, for `completePostAttachmentUpload`.
+        url:
+          type: string
+          description: Where to POST the form (the storage service, not the API).
+        fields:
+          type: object
+          additionalProperties:
+            type: string
+          description: Form fields to send, in any order, before the file part named `file`.
+        expiresAt:
+          type: string
+          format: date-time
+          description: Storage refuses the POST after this time.
+
+    PostAttachment:
+      type: object
+      required: [id, kind, name, size, contentType, status, width, height]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [image, file]
+        name:
+          type: string
+          description: For display only.
+        size:
+          type: integer
+          format: int64
+        contentType:
+          type: string
+          enum: [image/jpeg, image/png, image/webp, application/pdf,
+                 application/vnd.openxmlformats-officedocument.wordprocessingml.document,
+                 application/vnd.openxmlformats-officedocument.presentationml.presentation,
+                 application/vnd.openxmlformats-officedocument.spreadsheetml.sheet]
+        status:
+          type: string
+          enum: [pending, clean, infected, failed]
+          description: Only a clean file is served; an infected one was deleted.
+        width:
+          type: integer
+          nullable: true
+          description: An image's width in pixels, as shown upright; null for a file.
+        height:
+          type: integer
+          nullable: true
+
+    LinkPreview:
+      type: object
+      description: |
+        The preview card of the first web address in the post (FR-8.8), read by the server
+        from the page's `og:title`, `og:site_name`, `og:description` and `og:image`. Plain
+        text (NFR-8.2). Left out until fetched, and when the page gave no card.
+      required: [url, title, siteName, description, hasImage]
+      properties:
+        url:
+          type: string
+        title:
+          type: string
+        siteName:
+          type: string
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        hasImage:
+          type: boolean
+          description: The image is at `getLinkPreviewImage`.
 
     PostUpdate:
       type: object
@@ -11821,6 +12205,8 @@ components:
               enum: [publication, project]
             id:
               type: string
+        attachmentIds:
+          $ref: "#/components/schemas/PostAttachmentIds"
 
     PostLink:
       type: object
@@ -11841,7 +12227,7 @@ components:
 
     Post:
       type: object
-      required: [id, author, body, likeCount, likedByMe, commentCount, edited, editedAt, createdAt]
+      required: [id, author, body, attachments, likeCount, likedByMe, commentCount, edited, editedAt, createdAt]
       properties:
         id:
           type: string
@@ -11853,6 +12239,13 @@ components:
           description: Plain text as the author wrote it. A client shows it as text and may turn web addresses in it into links (NFR-8.2).
         link:
           $ref: "#/components/schemas/PostLink"
+        attachments:
+          type: array
+          description: The post's attachments in order (FR-8.7); `[]` when none.
+          items:
+            $ref: "#/components/schemas/PostAttachment"
+        linkPreview:
+          $ref: "#/components/schemas/LinkPreview"
         likeCount:
           type: integer
           description: Likes by accounts that are not suspended (FR-8.3).
@@ -12061,7 +12454,7 @@ components:
 
     PostReportDetail:
       type: object
-      required: [report, post]
+      required: [report, post, attachments]
       properties:
         report:
           $ref: "#/components/schemas/PostReport"
@@ -12069,6 +12462,11 @@ components:
           $ref: "#/components/schemas/ReportedContent"
         comment:
           $ref: "#/components/schemas/ReportedContent"
+        attachments:
+          type: array
+          description: The post's attachments, also when it was removed (an author's delete deletes them).
+          items:
+            $ref: "#/components/schemas/PostAttachment"
 
     RemoveContentRequest:
       type: object
@@ -13800,6 +14198,32 @@ components:
         for a post, 2,000 for a comment) or holds a control character other than a line
         break or a tab; or `link.type` or `link.id` is not valid, or names a publication the
         author has not confirmed or a project the author is not a member of (`link.id`).
+        `invalid_attachment` with `field: attachmentIds`: an attachment that is not the
+        author's, already on another post, expired, infected or failed, a repeat, or more
+        than 4 images or more than 1 file, or images and a file together (FR-8.7).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    PostAttachmentTooLarge:
+      description: |
+        `file_too_large`: over the largest image or file (`limitBytes`).
+        `storage_limit_reached`: the caller's post attachments would pass their storage limit
+        (`usedBytes`, `limitBytes`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/StorageLimitError"
+    PostUploadRateLimited:
+      description: |
+        `rate_limited`: the caller has confirmed `POST_UPLOADS_PER_HOUR` uploads in the
+        current hour, or started `POST_UPLOAD_BYTES_PER_DAY` bytes in the current day.
+      headers:
+        Retry-After:
+          description: Seconds until the window ends.
+          required: true
+          schema:
+            type: integer
       content:
         application/json:
           schema:

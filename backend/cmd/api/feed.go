@@ -30,10 +30,11 @@ type feedSearch struct {
 // newFeed builds the feed (FR-8, FR-15.2, AI-5.3). Its daily limits count in Redis beside
 // the connection requests, each under its own key (docs/decisions.md, 2026-12-02).
 func newFeed(pool *pgxpool.Pool, limiter *socialredis.Limiter, standings *moderationusecase.Standings,
-	notifications *notificationusecase.Service, search feedSearch, logger *slog.Logger,
+	notifications *notificationusecase.Service, search feedSearch, files postFeed, logger *slog.Logger,
 ) *socialusecase.FeedService {
+	store := socialpg.NewFeedStore(pool)
 	return socialusecase.NewFeed(socialusecase.FeedDeps{
-		Store:    socialpg.NewFeedStore(pool),
+		Store:    store,
 		Tx:       postgres.NewTransactor(pool),
 		Actors:   socialActors{standings: standings},
 		Notifier: feedNotifier{notifications: notifications},
@@ -48,6 +49,8 @@ func newFeed(pool *pgxpool.Pool, limiter *socialredis.Limiter, standings *modera
 		VectorCache: search.vectors,
 		AITimeout:   search.timeout,
 		Logger:      logger,
+		Attachments: files.attachments(store, limiter, logger),
+		Previews:    files.previews(store),
 	})
 }
 

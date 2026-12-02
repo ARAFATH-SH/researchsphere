@@ -573,6 +573,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/post-reports/{reportId}/attachments/{attachmentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download an attachment of a reported post (FR-8.7, FR-15.2)
+         * @description Needs the access cookie and the platform action "Remove any post or comment"
+         *     (SRS 2.3). Only an attachment of the report's post, as `getPostReport` lists it, also
+         *     when the post was removed (an author's delete deletes the files). Every download
+         *     writes one audit row (administrator, report, file, time). The scan answers and the
+         *     redirect are those of `getPostAttachment`.
+         */
+        get: operations["getReportedPostAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/post-reports/{reportId}/resolve": {
         parameters: {
             query?: never;
@@ -3479,8 +3503,164 @@ export interface paths {
          *     publication or leaves the project, or it is deleted, the post stays and loses the
          *     link. Each user may publish 20 posts a day. Checks run in this order: suspended
          *     (403), body and link (400), rate limit (429).
+         *
+         *     `attachmentIds` (FR-8.7) are attachments from `completePostAttachmentUpload`, in the
+         *     order to show: at most 4 images or exactly 1 file, never both, each the caller's,
+         *     not attached and not expired, and not infected or failed; else 400
+         *     `invalid_attachment` with `field: attachmentIds`. With attachments the body may be
+         *     empty. The first `http://` or `https://` address in the body (FR-8.8) gets a preview
+         *     card, fetched by the server after the post is saved; the post shows it once fetched.
          */
         post: operations["createPost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/attachments/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a post attachment upload straight to storage (FR-8.7)
+         * @description Needs the access cookie and the platform action "Edit own profile, connect, post,
+         *     like, comment" (SRS 2.3). The first of two steps, as `startFigureUpload`
+         *     (docs/decisions.md, 2026-12-03): the file never passes through the API. The answer is
+         *     a presigned POST: the browser sends `fields`, then the file as the last part named
+         *     `file`, to `url` before `expiresAt` (15 minutes); storage accepts exactly `size`
+         *     bytes. Then the browser calls `completePostAttachmentUpload`, within 1 hour.
+         *
+         *     Checks, in this order: standing (403 `account_suspended`); the body (400 `bad_request`
+         *     with `field`: `kind`, `name` empty or over 200 characters, `size` under 1); the upload
+         *     limit (429 `rate_limited`: `POST_UPLOADS_PER_HOUR`, 30 by default, counted when
+         *     confirmed, and `POST_UPLOAD_BYTES_PER_DAY`, 200 MB by default); the size (413
+         *     `file_too_large` with `limitBytes`: `POST_IMAGE_MAX_BYTES`, 10 MB, for an image and
+         *     `POST_FILE_MAX_BYTES`, 20 MB, for a file); the caller's storage (413
+         *     `storage_limit_reached` with `usedBytes` and `limitBytes`: the caller's post
+         *     attachments, their display copies, the uploads of the last 15 minutes and this one
+         *     would pass `POST_STORAGE_PER_USER_BYTES`, 1 GB by default).
+         */
+        post: operations["startPostAttachmentUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/attachments/uploads/{uploadId}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a post attachment the browser sent to storage (FR-8.7)
+         * @description Needs the access cookie and the platform action "Edit own profile, connect, post,
+         *     like, comment" (SRS 2.3). Only the user who started the upload may complete it, within
+         *     1 hour; anyone else and an unknown, expired or completed upload get 404 `not_found`.
+         *     409 `upload_incomplete`: storage has no file for this upload yet.
+         *
+         *     The type is **read from the content only** (415 `unsupported_type`): an image is a
+         *     JPEG, PNG or still WebP; a file is a PDF or an Office Open XML document (DOCX, PPTX,
+         *     XLSX), never macro-enabled, a template or a slide show, and never an old binary Office
+         *     file. It must be of the kind the upload named (400 `type_mismatch`). An image whose
+         *     structure cannot be read, or over 8,000 pixels a side, gets 400 `invalid_image`.
+         *     **An image is not encoded again**: its metadata is removed losslessly as a figure's
+         *     is, except that a JPEG or WebP keeps a minimal EXIF holding only its Orientation, so
+         *     a photo taken sideways still shows upright (GPS, camera, times and all else go). An
+         *     image also gets a display copy at most 1,600 pixels on its longest side, turned
+         *     upright. Then the size and the storage again (413 as `startPostAttachmentUpload`).
+         *
+         *     The answer is the attachment, `pending` until the malware scan finishes; it is
+         *     attached by `createPost` or `updatePost` within 24 hours, else deleted.
+         */
+        post: operations["completePostAttachmentUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{postId}/attachments/{attachmentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a post's attachment or an image's display copy (FR-8.7)
+         * @description Needs the access cookie and the platform action "View profiles, search, feed, events
+         *     and recommendations" (SRS 2.3). Exactly the post's visibility (`getPost`): anyone
+         *     who may not see the post, and an attachment not on it, get 404 `not_found`. Then the
+         *     scan decides as for `getAttachment`: 409 `scan_pending` or `scan_failed`, 410
+         *     `file_removed`. A clean file redirects to a presigned URL valid for 5 minutes whose
+         *     answer has `Content-Disposition: attachment` and the stored type, so an Office file or
+         *     PDF is never shown inline (an `<img>` still shows an image). `variant=display` gives an
+         *     image's display copy (404 for a file).
+         */
+        get: operations["getPostAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{postId}/attachments/{attachmentId}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A post's PDF attachment for the in-app viewer (FR-8.7)
+         * @description As `getPostAttachment`, for a PDF only (404 for anything else). The API streams the
+         *     file itself, with the headers of `downloadProjectPdf` (docs/decisions.md, 2026-11-23):
+         *     `Content-Type: application/pdf`, `Content-Disposition: inline`,
+         *     `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src
+         *     'none'; ...`, `Cross-Origin-Resource-Policy: same-origin` and
+         *     `Cache-Control: private, no-store`. The client renders it with pdf.js with scripting
+         *     off, as the workspace viewer does.
+         */
+        get: operations["viewPostAttachmentPdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{postId}/link-preview/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The image of a post's link preview card (FR-8.8)
+         * @description Needs the access cookie and the platform action "View profiles, search, feed, events
+         *     and recommendations" (SRS 2.3). Exactly the post's visibility; 404 `not_found` also
+         *     when the post's card has no image. The image was fetched by the server, encoded again
+         *     and stored by us; it is never loaded from the linked site. Redirects to a presigned
+         *     URL valid for 5 minutes, as `getPostAttachment`.
+         */
+        get: operations["getLinkPreviewImage"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5505,10 +5685,12 @@ export interface components {
          *     replaced by their next comment. `post_like`: the actor, the latest to like the
          *     caller's post, liked it; one per post, and `othersCount` says how many others liked
          *     it. `post_removed` / `comment_removed`: an administrator removed the caller's post or
-         *     comment; a system notification with `reason`.
+         *     comment; a system notification with `reason`. `post_attachment_blocked`: the malware
+         *     scan found something in a file the caller attached to a post (FR-8.7); a system
+         *     notification, linking to the post.
          * @enum {string}
          */
-        NotificationType: "connection_request_received" | "connection_request_accepted" | "account_warning" | "group_added" | "attachment_blocked" | "project_join_request" | "project_join_request_accepted" | "project_join_request_rejected" | "project_invitation" | "project_invitation_accepted" | "project_invitation_rejected" | "project_member_role_changed" | "project_member_removed" | "project_ownership_transferred" | "post_comment" | "post_like" | "post_removed" | "comment_removed";
+        NotificationType: "connection_request_received" | "connection_request_accepted" | "account_warning" | "group_added" | "attachment_blocked" | "project_join_request" | "project_join_request_accepted" | "project_join_request_rejected" | "project_invitation" | "project_invitation_accepted" | "project_invitation_rejected" | "project_member_role_changed" | "project_member_removed" | "project_ownership_transferred" | "post_comment" | "post_like" | "post_removed" | "comment_removed" | "post_attachment_blocked";
         /**
          * @description The user who caused the notification. A system notification comes from ResearchSphere
          *     and has no actor: the field is left out, and a client treats null the same way.
@@ -6769,9 +6951,84 @@ export interface components {
             id: string;
         };
         PostCreate: {
-            /** @description Plain text, 1 to 5,000 characters after trimming (FR-8.1, NFR-8.2). */
-            body: string;
+            /**
+             * @description Plain text, 1 to 5,000 characters after trimming (FR-8.1, NFR-8.2); may be empty or
+             *     left out when the post has attachments.
+             */
+            body?: string;
             link?: components["schemas"]["PostLinkInput"];
+            attachmentIds?: components["schemas"]["PostAttachmentIds"];
+        };
+        /**
+         * @description Attachments in the order to show (FR-8.7): at most 4 images or exactly 1 file, no
+         *     repeats. On an edit, the post's attachments become exactly these; one left out is
+         *     deleted.
+         */
+        PostAttachmentIds: string[];
+        PostUploadStart: {
+            /**
+             * @description `image` (JPEG, PNG, WebP) or `file` (PDF, DOCX, PPTX, XLSX).
+             * @enum {string}
+             */
+            kind: "image" | "file";
+            /** @description The file's name, for display only; its extension is set from the content. */
+            name: string;
+            /**
+             * Format: int64
+             * @description The file's size in bytes; storage accepts exactly this many.
+             */
+            size: number;
+        };
+        PostUploadTicket: {
+            /**
+             * Format: uuid
+             * @description The upload, for `completePostAttachmentUpload`.
+             */
+            id: string;
+            /** @description Where to POST the form (the storage service, not the API). */
+            url: string;
+            /** @description Form fields to send, in any order, before the file part named `file`. */
+            fields: {
+                [key: string]: string;
+            };
+            /**
+             * Format: date-time
+             * @description Storage refuses the POST after this time.
+             */
+            expiresAt: string;
+        };
+        PostAttachment: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "image" | "file";
+            /** @description For display only. */
+            name: string;
+            /** Format: int64 */
+            size: number;
+            /** @enum {string} */
+            contentType: "image/jpeg" | "image/png" | "image/webp" | "application/pdf" | "application/vnd.openxmlformats-officedocument.wordprocessingml.document" | "application/vnd.openxmlformats-officedocument.presentationml.presentation" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            /**
+             * @description Only a clean file is served; an infected one was deleted.
+             * @enum {string}
+             */
+            status: "pending" | "clean" | "infected" | "failed";
+            /** @description An image's width in pixels, as shown upright; null for a file. */
+            width: number | null;
+            height: number | null;
+        };
+        /**
+         * @description The preview card of the first web address in the post (FR-8.8), read by the server
+         *     from the page's `og:title`, `og:site_name`, `og:description` and `og:image`. Plain
+         *     text (NFR-8.2). Left out until fetched, and when the page gave no card.
+         */
+        LinkPreview: {
+            url: string;
+            title: string;
+            siteName: string | null;
+            description: string | null;
+            /** @description The image is at `getLinkPreviewImage`. */
+            hasImage: boolean;
         };
         /** @description The fields to change (FR-8.5). A missing field keeps its value; `link` null removes the link. */
         PostUpdate: {
@@ -6781,6 +7038,7 @@ export interface components {
                 type: "publication" | "project";
                 id: string;
             } | null;
+            attachmentIds?: components["schemas"]["PostAttachmentIds"];
         };
         /**
          * @description The work a post links to, as the viewer may see it. Left out when the post has no
@@ -6801,6 +7059,9 @@ export interface components {
             /** @description Plain text as the author wrote it. A client shows it as text and may turn web addresses in it into links (NFR-8.2). */
             body: string;
             link?: components["schemas"]["PostLink"];
+            /** @description The post's attachments in order (FR-8.7); `[]` when none. */
+            attachments: components["schemas"]["PostAttachment"][];
+            linkPreview?: components["schemas"]["LinkPreview"];
             /** @description Likes by accounts that are not suspended (FR-8.3). */
             likeCount: number;
             likedByMe: boolean;
@@ -6919,6 +7180,8 @@ export interface components {
             report: components["schemas"]["PostReport"];
             post: components["schemas"]["ReportedContent"];
             comment?: components["schemas"]["ReportedContent"];
+            /** @description The post's attachments, also when it was removed (an author's delete deletes them). */
+            attachments: components["schemas"]["PostAttachment"][];
         };
         RemoveContentRequest: {
             reason: components["schemas"]["ModerationReason"];
@@ -7876,9 +8139,39 @@ export interface components {
          *     for a post, 2,000 for a comment) or holds a control character other than a line
          *     break or a tab; or `link.type` or `link.id` is not valid, or names a publication the
          *     author has not confirmed or a project the author is not a member of (`link.id`).
+         *     `invalid_attachment` with `field: attachmentIds`: an attachment that is not the
+         *     author's, already on another post, expired, infected or failed, a repeat, or more
+         *     than 4 images or more than 1 file, or images and a file together (FR-8.7).
          */
         PostInvalid: {
             headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description `file_too_large`: over the largest image or file (`limitBytes`).
+         *     `storage_limit_reached`: the caller's post attachments would pass their storage limit
+         *     (`usedBytes`, `limitBytes`).
+         */
+        PostAttachmentTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["StorageLimitError"];
+            };
+        };
+        /**
+         * @description `rate_limited`: the caller has confirmed `POST_UPLOADS_PER_HOUR` uploads in the
+         *     current hour, or started `POST_UPLOAD_BYTES_PER_DAY` bytes in the current day.
+         */
+        PostUploadRateLimited: {
+            headers: {
+                /** @description Seconds until the window ends. */
+                "Retry-After": number;
                 [name: string]: unknown;
             };
             content: {
@@ -9749,6 +10042,36 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getReportedPostAttachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The report's ID, a UUID. It is declared as a plain string so that the login and role
+                 *     checks run before it is read (FR-3.1); a value that is not a UUID gets 404 `not_found`.
+                 */
+                reportId: components["parameters"]["ReportId"];
+                /**
+                 * @description The attachment's ID, a UUID. It is declared as a plain string so that the login check
+                 *     runs before it is read (FR-3.1); a value that is not a UUID names no attachment and
+                 *     gets 404 `not_found`.
+                 */
+                attachmentId: components["parameters"]["AttachmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            302: components["responses"]["AttachmentRedirect"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AttachmentNotReady"];
+            410: components["responses"]["AttachmentRemoved"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -14540,6 +14863,195 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["AccountSuspendedOrForbidden"];
             429: components["responses"]["FeedRateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    startPostAttachmentUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostUploadStart"];
+            };
+        };
+        responses: {
+            /** @description Send the file to storage with this presigned POST. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostUploadTicket"];
+                };
+            };
+            /** @description `bad_request` with `field`: `kind`, `name` or `size`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AccountSuspendedOrForbidden"];
+            413: components["responses"]["PostAttachmentTooLarge"];
+            429: components["responses"]["PostUploadRateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    completePostAttachmentUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The upload's `id`, a UUID declared as a plain string; anything else gets 404. */
+                uploadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attachment, waiting for its scan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostAttachment"];
+                };
+            };
+            /** @description `type_mismatch` or `invalid_image`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AccountSuspendedOrForbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `upload_incomplete`: storage has no file for this upload yet. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["PostAttachmentTooLarge"];
+            /** @description `unsupported_type`: the content is not an allowed image or file. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getPostAttachment: {
+        parameters: {
+            query?: {
+                /** @description `original` (default) or `display`. */
+                variant?: "original" | "display";
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+                /**
+                 * @description The attachment's ID, a UUID. It is declared as a plain string so that the login check
+                 *     runs before it is read (FR-3.1); a value that is not a UUID names no attachment and
+                 *     gets 404 `not_found`.
+                 */
+                attachmentId: components["parameters"]["AttachmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            302: components["responses"]["AttachmentRedirect"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AttachmentNotReady"];
+            410: components["responses"]["AttachmentRemoved"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    viewPostAttachmentPdf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+                /**
+                 * @description The attachment's ID, a UUID. It is declared as a plain string so that the login check
+                 *     runs before it is read (FR-3.1); a value that is not a UUID names no attachment and
+                 *     gets 404 `not_found`.
+                 */
+                attachmentId: components["parameters"]["AttachmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The PDF. */
+            200: {
+                headers: {
+                    "Content-Disposition": string;
+                    "X-Content-Type-Options": string;
+                    "Content-Security-Policy": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AttachmentNotReady"];
+            410: components["responses"]["AttachmentRemoved"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getLinkPreviewImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            302: components["responses"]["AttachmentRedirect"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };

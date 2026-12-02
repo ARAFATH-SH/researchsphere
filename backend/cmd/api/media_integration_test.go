@@ -118,6 +118,9 @@ type mediaEnv struct {
 	recCache        *recommendationredis.Cache
 	// projects serves calls the API has no route for, such as the main.tex backfill.
 	projects *projectusecase.Service
+	// feed is the feed (slice 27): its attachment sweep and preview worker never run on their
+	// own, a test calls them.
+	feed *socialusecase.FeedService
 }
 
 func newMediaEnv(t *testing.T) mediaEnv {
@@ -167,6 +170,23 @@ type envOptions struct {
 	// otherwise the assistant is off. assistantCfg holds its settings.
 	assistantModel assistantdomain.Model
 	assistantCfg   config.Assistant
+	// postLimits, when set, replaces the post attachment limits of the settings' defaults
+	// (FR-8.7); previewFetcher, when set, replaces the safe client's link preview fetcher
+	// (FR-8.8). Tests never fetch real pages.
+	postLimits     *config.Config
+	previewFetcher socialdomain.PreviewFetcher
+}
+
+// postConfig is the post attachment settings of a test environment.
+func (o envOptions) postConfig() config.Config {
+	if o.postLimits != nil {
+		return *o.postLimits
+	}
+	return config.Config{
+		PostImageMaxBytes: config.DefaultPostImageMaxBytes, PostFileMaxBytes: config.DefaultPostFileMaxBytes,
+		PostUploadBytesPerDay: config.DefaultPostUploadBytesPerDay, PostStoragePerUserBytes: config.DefaultPostStoragePerUserBytes,
+		PostUploadsPerHour: config.DefaultPostUploadsPerHour,
+	}
 }
 
 // venueSyncSetup is the automatic venue import of a test environment.
@@ -329,7 +349,12 @@ func wireEnv(t *testing.T, pool *pgxpool.Pool, rdb *goredis.Client, files *stora
 	if opt.ai != nil {
 		fs.embedder = feedQueryEmbedder{q: queryEmbedder{ai: opt.ai}}
 	}
-	feed := newFeed(pool, connectLimiter, standings, notifications, fs, logger)
+	fetcher := opt.previewFetcher
+	if fetcher == nil {
+		fetcher = noPreviews{}
+	}
+	feed := newFeed(pool, connectLimiter, standings, notifications, fs,
+		postFeed{pool: pool, rdb: rdb, files: files, images: images, cfg: opt.postConfig(), fetcher: fetcher}, logger)
 	reasons.feed = feed
 	moderation.UseContent(moderationContent{feed: feed})
 	authAPI := authhttp.NewHandler(okAuth{}, authhttp.CookieConfig{})
@@ -407,7 +432,7 @@ func wireEnv(t *testing.T, pool *pgxpool.Pool, rdb *goredis.Client, files *stora
 	// listener with them only (slice 22).
 	router, internal := publicOnly(full), internalOnly(full)
 	return mediaEnv{venueSync: venueSync, internal: internal, projects: projects, compiles: compiles, embeddings: embeddings, embedWorker: embedWorker, recommendations: recommendations, recCache: recCache, router: router, pool: pool, files: files, rdb: rdb, auth: auth, moderation: moderation, standings: standings, hub: realtime.hub, events: realtime.events, opt: opt,
-		messaging: messaging, notifier: notifications, digests: digests, digestMail: digestMail}
+		messaging: messaging, notifier: notifications, digests: digests, digestMail: digestMail, feed: feed}
 }
 
 // noAuthMail and noText send nothing.

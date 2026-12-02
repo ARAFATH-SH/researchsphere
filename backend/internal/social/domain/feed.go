@@ -39,6 +39,8 @@ type Post struct {
 	Author       Person
 	Body         string
 	Link         *PostLink // nil without a link, or when the viewer may not see the project
+	Attachments  []PostAttachment
+	Preview      *LinkPreview // nil until fetched, and when the page gave no card
 	LikeCount    int
 	LikedByMe    bool
 	CommentCount int
@@ -85,9 +87,11 @@ type Likes struct {
 
 // NewPost is a post to store; Body is already checked.
 type NewPost struct {
-	AuthorID string
-	Body     string
-	Link     *LinkRef
+	AuthorID       string
+	Body           string
+	Link           *LinkRef
+	HasAttachments bool
+	PreviewURL     *string
 }
 
 // PostEdit is the change to a post (FR-8.5). A nil Body keeps the text; SetLink replaces the
@@ -96,14 +100,26 @@ type PostEdit struct {
 	Body    *string
 	SetLink bool
 	Link    *LinkRef
+	// SetAttachments replaces the attachments with AttachmentIDs, in order (FR-8.7).
+	SetAttachments bool
+	AttachmentIDs  []string
+}
+
+// PostUpdate is an edit to store.
+type PostUpdate struct {
+	Body           string
+	Link           *LinkRef
+	HasAttachments bool
+	PreviewURL     *string
 }
 
 // OwnPost is a live post as its author's write sees it, locked.
 type OwnPost struct {
-	ID       string
-	AuthorID string
-	Body     string
-	Link     *LinkRef
+	ID             string
+	AuthorID       string
+	Body           string
+	Link           *LinkRef
+	HasAttachments bool
 }
 
 // CommentTarget is a live comment and the author of its post, for a delete.
@@ -178,9 +194,10 @@ type ReportedContent struct {
 
 // PostReportDetail is a report and the item it names.
 type PostReportDetail struct {
-	Report  PostReport
-	Post    ReportedContent
-	Comment *ReportedContent
+	Report      PostReport
+	Post        ReportedContent
+	Comment     *ReportedContent
+	Attachments []PostAttachment
 }
 
 // ContentKind is what an administrator removes (FR-15.2).
@@ -264,7 +281,7 @@ type FeedStore interface {
 	LockOwnPost(ctx context.Context, postID, authorID string) (OwnPost, error)
 	// UpdatePost, DeletePost, DeleteComment, ResolveReport and RemoveContent stamp the
 	// database's time, so edited_at is never before created_at.
-	UpdatePost(ctx context.Context, postID, body string, link *LinkRef) error
+	UpdatePost(ctx context.Context, postID string, u PostUpdate) error
 	DeletePost(ctx context.Context, postID string) error
 	// Posts returns the posts among ids that viewerID may see, in the order of ids.
 	Posts(ctx context.Context, viewerID string, ids []string) ([]Post, error)

@@ -242,6 +242,8 @@ Security notes for FR-17.5 and FR-17.6: the authorization code flow with PKCE an
 | FR-8.4 | let a user comment on a post with up to 2,000 characters and delete the user's own comment | Must |
 | FR-8.5 | let an author edit and delete the author's own post | Must |
 | FR-8.6 | show a user's posts on that user's profile | Should |
+| FR-8.7 | let a user attach to a post either up to 4 images (JPG, PNG or WebP, up to 10 MB each) or one file (PDF, DOCX, PPTX or XLSX, up to 20 MB); each file is checked by type and scanned for malware before others can download it, images have their metadata removed without recompression except the orientation and get a resized copy for display, and the limits and each user's storage quota are configurable | Should |
+| FR-8.8 | show a preview card (title, site name and image) for the first web link in a post, fetched by the server and never by the browser; a link whose page cannot be fetched safely shows no card | Should |
 
 **FR-9 Notifications**
 
@@ -458,6 +460,7 @@ Every page except the workspace shall be usable at a width of 768 pixels.
 | ORCID public API | The list of works for an ORCID iD (FR-5.3) | Manual entry stays available |
 | Language model API | Error explanation and drafts (AI-7, AI-8) | The assistant shows an error; editing and compiling continue |
 | Email service | Verification and password reset links (FR-1.3, FR-2.3) | The user can ask for the link again |
+| Websites linked in posts | Link preview cards (FR-8.8) | The post shows no card |
 
 ### 5.3 Communication
 
@@ -496,7 +499,7 @@ NFR-1 to NFR-7 come from the proposal. NFR-8 to NFR-14 are added here.
 
 ## 7. Data Requirements
 
-The database holds the 18 core kinds of record below, plus 19 added for profile details, file storage, messaging and moderation (from Contact info down). The rules below are enforced by the database itself, so that a fault in the application cannot break them.
+The database holds the 18 core kinds of record below, plus 21 added for profile details, file storage, messaging, moderation and the feed (from Contact info down). The rules below are enforced by the database itself, so that a fault in the application cannot break them.
 
 | Entity | Main attributes | Rules |
 | --- | --- | --- |
@@ -508,7 +511,7 @@ The database holds the 18 core kinds of record below, plus 19 added for profile 
 | Education | Institution, degree, field, start and end year, grade, description | End year is not before start year |
 | Publication | DOI, title, abstract, venue name, year, link, source | DOI is unique; linked to each author with a confirmed time |
 | Connection | Requester, receiver, status, times | No self-connection; one pending or accepted connection per pair, in either direction |
-| Post, Like, Comment | Author, text, linked publication or project, removal time and reason | One like per user per post |
+| Post, Like, Comment | Author, text, linked publication or project, attachments, first web link, edited, deleted and removal times, removal reason | One like per user per post; a post has text, attachments or both |
 | Project | Title, description, abstract, status, main file | Title of 3 to 150 characters, description of 1 to 5,000, abstract of at most 3,000, at most 20 required skills; deleting a project deletes its files, members, requests, embedding and reports |
 | Membership | Project, user, role | One role per user per project; exactly one owner per project |
 | Join request | Project, user, kind (request or invitation), status, message | One pending request per user per project |
@@ -522,7 +525,7 @@ The database holds the 18 core kinds of record below, plus 19 added for profile 
 | Profile link | User, kind (website, Google Scholar, ResearchGate, LinkedIn, GitHub, other), URL | At most 5 per user; HTTPS only, at most 300 characters |
 | Experience | User, role, organization, employment type, location, start and end month, description | End is not before start; at most 30 per user |
 | Language | User, language, proficiency | One entry per language per user |
-| Stored file | Owner (a user, or a project for a figure), uploader, purpose (photo, cover, figure, PDF, attachment), object key, content type, size, scan status | The file itself lives in object storage; exactly one owner, a project only for a figure; deleted with its owner |
+| Stored file | Owner (a user, or a project for a figure), uploader, purpose (photo, cover, figure, PDF, attachment, post attachment and its display copy, link preview image), object key, content type, size, scan status | The file itself lives in object storage; exactly one owner, a project only for a figure, none for a link preview image, which belongs to its preview; deleted with its owner or preview |
 | Conversation | Kind (direct or group), state (active, request or declined), who requested it, the pair of users, last message time; for a group its name, creator, the creator's client ID and closed time | One direct conversation per pair of users; a request names who requested it; a group has a name of 1 to 100 characters on one line, is always active, and is one per creator and client ID |
 | Conversation member | Conversation, user, role (owner or member), joined time, read marker and its time | One row per user per conversation; at most one owner per group; the read marker is a message of the same conversation; a member sees only messages from the time they joined; a group has at most 50 members |
 | Group membership | Group, user, joined time, left time | One per stay; at most one open stay per user and group; read only through an administrator's report (NFR-13) and to name a former member on a page of messages a member may already read; deleted with the user or the group |
@@ -537,6 +540,8 @@ The database holds the 18 core kinds of record below, plus 19 added for profile 
 | Report attachment download | Report, file, administrator, time | One per administrator's download of an attachment through a report; outlives the report and the file |
 | Account warning | User, reason, time, acknowledged time | Reason of 10 to 1,000 characters; deleted with the user |
 | Account restriction | User, kind, start, end, lifted time, who lifted it | Ends after it starts; deleted with the user |
+| Post attachment | Stored file (owner, object key, content type, size, scan status), display copy for an image, uploader, post, position, kind (image or file), display name, upload and expiry times | The file belongs to the uploader; scan status is pending, clean, infected or failed; an image is at most 10 MB and a file at most 20 MB by default; a post has at most 4 images or exactly 1 file, never both, in order; attached to at most one post, never moved; a user's attachments together stay within the user's quota; deleting the row deletes its stored files and queues their objects |
+| Link preview | Address of the page, status (pending, ready or failed), title, site name, description, image (a stored file), fetch time, expiry | One per address; text is stored as plain text; kept 24 hours before it is fetched again; deleted when no post uses it |
 | Moderation action | User, administrator, action, reason, internal note, report, warning or restriction, end, time | One per action, never changed; deleted with the user, keeps its row without the name when the administrator's account is deleted, and outlives its report |
 
 **Retention**
@@ -551,13 +556,17 @@ The database holds the 18 core kinds of record below, plus 19 added for profile 
   the rule above; the purge of slice 29A deletes them with it. An attachment not sent within 24
   hours of its upload is deleted. A file the malware scan finds infected is deleted from storage
   at once; its row stays, as a record, with the conversation.
+- A post attachment not attached to a post within 24 hours of its upload is deleted. Deleting a
+  post, or removing an attachment from it, deletes the files at once; a post an administrator
+  removed keeps its attachments, hidden, as a record. A file the malware scan finds infected is
+  deleted from storage at once.
 
 ## 8. Out of Scope and Open Questions
 
 ### 8.1 Out of scope for version 1.0
 
 - Research groups and communities.
-- Dataset hosting and file sharing outside project figures and message attachments.
+- Dataset hosting and file sharing outside project figures, message attachments and post attachments.
 - Sharing or reposting another user's post.
 - Email notifications other than verification, password reset, the unread-message digest (FR-16.11) and moderation actions (FR-15.8).
 - Login through Google or ORCID.

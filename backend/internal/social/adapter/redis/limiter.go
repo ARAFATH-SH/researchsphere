@@ -99,3 +99,20 @@ func (l *Limiter) Record(ctx context.Context, userID string, window time.Duratio
 	}
 	return nil
 }
+
+// RecordN adds n to the counter, as Record adds 1: a byte count, such as the bytes of post
+// attachments started in a day (FR-8.7).
+func (l *Limiter) RecordN(ctx context.Context, userID string, n int64, window time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	k := l.prefix + userID
+	_, err := l.client.TxPipelined(ctx, func(p goredis.Pipeliner) error {
+		p.IncrBy(ctx, k, n)
+		p.Do(ctx, "pexpire", k, window.Milliseconds(), "nx")
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("record %s: %w", l.prefix, err)
+	}
+	return nil
+}
