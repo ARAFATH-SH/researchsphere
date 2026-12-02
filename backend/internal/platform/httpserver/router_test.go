@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/ARAFATH-SH/researchsphere/backend/internal/api/gen"
 	"github.com/ARAFATH-SH/researchsphere/backend/internal/platform/accesstoken"
 	"github.com/ARAFATH-SH/researchsphere/backend/internal/platform/httpx"
@@ -52,7 +54,15 @@ func (fakeAPI) ResendVerification(context.Context, gen.ResendVerificationRequest
 	return gen.ResendVerification202Response{}, nil
 }
 
-func (fakeAPI) LoginUser(context.Context, gen.LoginUserRequestObject) (gen.LoginUserResponseObject, error) {
+// failingEmail makes the fake's LoginUser fail as a store would, with a PostgreSQL error
+// whose message quotes what was sent.
+const failingEmail = "fail-7c1d@example.org"
+
+func (fakeAPI) LoginUser(_ context.Context, req gen.LoginUserRequestObject) (gen.LoginUserResponseObject, error) {
+	if req.Body != nil && string(req.Body.Email) == failingEmail {
+		return nil, fmt.Errorf("find user: %w", &pgconn.PgError{Severity: "ERROR", Code: "22P02",
+			Message: `invalid input syntax: "` + failingEmail + `"`})
+	}
 	return gen.LoginUser200JSONResponse{Body: gen.CurrentUser{Email: "ada@example.org"}}, nil
 }
 
@@ -666,6 +676,34 @@ func (fakeAPI) GetCompileLog(context.Context, gen.GetCompileLogRequestObject) (g
 	return nil, nil
 }
 
+func (fakeAPI) GetAssistantConsent(context.Context, gen.GetAssistantConsentRequestObject) (gen.GetAssistantConsentResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) AcceptAssistantConsent(context.Context, gen.AcceptAssistantConsentRequestObject) (gen.AcceptAssistantConsentResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) WithdrawAssistantConsent(context.Context, gen.WithdrawAssistantConsentRequestObject) (gen.WithdrawAssistantConsentResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) GetAssistantStatus(context.Context, gen.GetAssistantStatusRequestObject) (gen.GetAssistantStatusResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) ExplainCompileError(context.Context, gen.ExplainCompileErrorRequestObject) (gen.ExplainCompileErrorResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) DraftProjectText(context.Context, gen.DraftProjectTextRequestObject) (gen.DraftProjectTextResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) RecordAssistantOutcome(context.Context, gen.RecordAssistantOutcomeRequestObject) (gen.RecordAssistantOutcomeResponseObject, error) {
+	return nil, nil
+}
+
 func (fakeAPI) DownloadProjectPdf(context.Context, gen.DownloadProjectPdfRequestObject) (gen.DownloadProjectPdfResponseObject, error) {
 	return nil, nil
 }
@@ -1022,6 +1060,48 @@ func TestOneAccessLogLinePerRequest(t *testing.T) {
 	}
 }
 
+// A handler's error becomes a 500 and exactly one ERROR line with the request ID and the
+// error, through the generated strict handler; never the request body or a value the
+// database quoted.
+func TestHandlerErrorIsLoggedOnce(t *testing.T) {
+	const password = "password-marker-91be"
+	router, logs := newTestRouter(t)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/auth/login",
+		strings.NewReader(`{"email":"`+failingEmail+`","password":"`+password+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500: %s", rec.Code, rec.Body)
+	}
+	if code, _ := decodeError(t, rec); code != httpx.CodeInternal {
+		t.Errorf("code = %q", code)
+	}
+	var errorLines []map[string]any
+	for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
+		var e map[string]any
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatalf("log line %q is not JSON: %v", line, err)
+		}
+		if e["level"] == "ERROR" {
+			errorLines = append(errorLines, e)
+		}
+	}
+	if len(errorLines) != 1 {
+		t.Fatalf("got %d ERROR lines, want 1:\n%s", len(errorLines), logs)
+	}
+	e := errorLines[0]
+	if e["request_id"] != rec.Header().Get(httpx.RequestIDHeader) || e["status"] != float64(500) {
+		t.Errorf("line = %v, want request_id %q and status 500", e, rec.Header().Get(httpx.RequestIDHeader))
+	}
+	if e["error"] != "find user: postgres error SQLSTATE 22P02" {
+		t.Errorf("error = %v", e["error"])
+	}
+	if out := logs.String(); strings.Contains(out, password) || strings.Contains(out, failingEmail) {
+		t.Errorf("the log repeats what was sent:\n%s", out)
+	}
+}
+
 func TestPanicIsLoggedWithRequestID(t *testing.T) {
 	router, logs := newTestRouter(t)
 	rec := serve(t, router, http.MethodGet, "/test/panic")
@@ -1084,8 +1164,8 @@ func TestContractDecidesWhichOperationsNeedASession(t *testing.T) {
 
 func TestRoutes(t *testing.T) {
 	got := Routes()
-	if len(got) != 170 {
-		t.Errorf("Routes() returned %d routes, want the 170 operations in the contract: %v", len(got), got)
+	if len(got) != 177 {
+		t.Errorf("Routes() returned %d routes, want the 177 operations in the contract: %v", len(got), got)
 	}
 	seen := map[string]bool{}
 	for _, p := range got {

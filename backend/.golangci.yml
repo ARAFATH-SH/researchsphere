@@ -122,6 +122,12 @@ linters:
           allow:
             - $gostd
             - github.com/ARAFATH-SH/researchsphere/backend/internal/compile/domain
+        usecase-assistant:
+          files: ["**/internal/assistant/usecase/**"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/ARAFATH-SH/researchsphere/backend/internal/assistant/domain
         usecase-event:
           files: ["**/internal/event/usecase/**"]
           list-mode: strict

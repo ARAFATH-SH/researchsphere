@@ -106,6 +106,29 @@ func (q *Queries) ClearCompileOutputBefore(ctx context.Context, before pgtype.Ti
 	return items, nil
 }
 
+const compileErrorContext = `-- name: CompileErrorContext :one
+SELECT status, errors, error_context FROM compile_jobs WHERE project_id = $1 AND id = $2
+`
+
+type CompileErrorContextParams struct {
+	ProjectID pgtype.UUID
+	ID        pgtype.UUID
+}
+
+type CompileErrorContextRow struct {
+	Status       string
+	Errors       []byte
+	ErrorContext []byte
+}
+
+// The first error's lines of a finished job (AI-7.2).
+func (q *Queries) CompileErrorContext(ctx context.Context, arg CompileErrorContextParams) (CompileErrorContextRow, error) {
+	row := q.db.QueryRow(ctx, compileErrorContext, arg.ProjectID, arg.ID)
+	var i CompileErrorContextRow
+	err := row.Scan(&i.Status, &i.Errors, &i.ErrorContext)
+	return i, err
+}
+
 const compileJob = `-- name: CompileJob :one
 SELECT id, project_id, requested_by, status, engine, main_file_path, queued_at, started_at,
        finished_at, duration_ms, failure, errors, skipped, live_text_confirmed, pages,
@@ -270,6 +293,18 @@ func (q *Queries) CompileProject(ctx context.Context, id pgtype.UUID) (CompilePr
 	return i, err
 }
 
+const compileSourceTexts = `-- name: CompileSourceTexts :one
+SELECT source_texts FROM compile_jobs WHERE id = $1
+`
+
+// The text files a running job read (AI-7.2), kept only until it finishes.
+func (q *Queries) CompileSourceTexts(ctx context.Context, id pgtype.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, compileSourceTexts, id)
+	var source_texts []byte
+	err := row.Scan(&source_texts)
+	return source_texts, err
+}
+
 const compileTextPaths = `-- name: CompileTextPaths :many
 SELECT path FROM project_files WHERE project_id = $1 AND kind = 'text'
 `
@@ -346,7 +381,7 @@ func (q *Queries) DropOlderPDFs(ctx context.Context, arg DropOlderPDFsParams) er
 
 const expireCompileLeases = `-- name: ExpireCompileLeases :many
 UPDATE compile_jobs
-SET status = 'failed', failure = 'worker_lost', finished_at = now(), lease_until = NULL, pdf_file_id = NULL
+SET status = 'failed', failure = 'worker_lost', finished_at = now(), lease_until = NULL, pdf_file_id = NULL, source_texts = NULL
 WHERE status = 'running' AND lease_until <= now()
 RETURNING id, project_id
 `
@@ -412,20 +447,21 @@ const finishCompileJob = `-- name: FinishCompileJob :exec
 UPDATE compile_jobs
 SET status = $1, failure = $2, exit_code = $3,
     duration_ms = $4, log = $5, errors = $6, pages = $7,
-    finished_at = now(), lease_until = NULL,
+    finished_at = now(), lease_until = NULL, source_texts = NULL, error_context = $8,
     pdf_file_id = CASE WHEN $1 = 'succeeded' THEN pdf_file_id END
-WHERE id = $8
+WHERE id = $9
 `
 
 type FinishCompileJobParams struct {
-	Status     string
-	Failure    pgtype.Text
-	ExitCode   pgtype.Int4
-	DurationMs pgtype.Int4
-	Log        pgtype.Text
-	Errors     []byte
-	Pages      pgtype.Int4
-	ID         pgtype.UUID
+	Status       string
+	Failure      pgtype.Text
+	ExitCode     pgtype.Int4
+	DurationMs   pgtype.Int4
+	Log          pgtype.Text
+	Errors       []byte
+	Pages        pgtype.Int4
+	ErrorContext []byte
+	ID           pgtype.UUID
 }
 
 // Only a succeeded job keeps its PDF; the trigger deletes another's.
@@ -438,6 +474,7 @@ func (q *Queries) FinishCompileJob(ctx context.Context, arg FinishCompileJobPara
 		arg.Log,
 		arg.Errors,
 		arg.Pages,
+		arg.ErrorContext,
 		arg.ID,
 	)
 	return err
@@ -695,17 +732,23 @@ func (q *Queries) SetCompilePDF(ctx context.Context, arg SetCompilePDFParams) er
 }
 
 const setCompileSource = `-- name: SetCompileSource :exec
-UPDATE compile_jobs SET skipped = $1, live_text_confirmed = $2
-WHERE id = $3 AND status = 'running'
+UPDATE compile_jobs SET skipped = $1, live_text_confirmed = $2, source_texts = $3
+WHERE id = $4 AND status = 'running'
 `
 
 type SetCompileSourceParams struct {
 	Skipped           []byte
 	LiveTextConfirmed bool
+	SourceTexts       []byte
 	ID                pgtype.UUID
 }
 
 func (q *Queries) SetCompileSource(ctx context.Context, arg SetCompileSourceParams) error {
-	_, err := q.db.Exec(ctx, setCompileSource, arg.Skipped, arg.LiveTextConfirmed, arg.ID)
+	_, err := q.db.Exec(ctx, setCompileSource,
+		arg.Skipped,
+		arg.LiveTextConfirmed,
+		arg.SourceTexts,
+		arg.ID,
+	)
 	return err
 }

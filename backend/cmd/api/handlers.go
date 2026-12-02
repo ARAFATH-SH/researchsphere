@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/ARAFATH-SH/researchsphere/backend/internal/api/gen"
+	assistanthttp "github.com/ARAFATH-SH/researchsphere/backend/internal/assistant/adapter/http"
 	authhttp "github.com/ARAFATH-SH/researchsphere/backend/internal/auth/adapter/http"
 	compilehttp "github.com/ARAFATH-SH/researchsphere/backend/internal/compile/adapter/http"
 	compileusecase "github.com/ARAFATH-SH/researchsphere/backend/internal/compile/usecase"
@@ -48,6 +49,7 @@ type (
 	projectHandler        = projecthttp.Handler
 	compileHandler        = compilehttp.Handler
 	eventHandler          = eventhttp.Handler
+	assistantHandler      = assistanthttp.Handler
 )
 
 // handlers implements every operation in the contract by embedding each module's HTTP
@@ -67,6 +69,7 @@ type handlers struct {
 	*projectHandler
 	*compileHandler
 	*eventHandler
+	*assistantHandler
 }
 
 var _ gen.StrictServerInterface = handlers{}
@@ -251,8 +254,19 @@ var platformGuards = map[string]authz.Action{
 	"GET /api/v1/projects/{projectId}/compiles/{compileId}/log": authz.ViewContent,
 	"GET /api/v1/projects/{projectId}/pdf":                      authz.ViewContent,
 	"GET /api/v1/projects/{projectId}/archive":                  authz.ViewContent,
-	"GET /api/v1/me/join-requests":                              authz.ViewContent,
-	"GET /api/v1/me/invitations":                                authz.ViewContent,
+	// The writing assistant (AI-7, AI-8): asking it is the row "Compile, use the assistant,
+	// ..." beyond a session, and the usecase checks it in the project; accepting the notice
+	// and recording an outcome are writing; reading one's own state and withdrawing are
+	// viewing, so a restricted user can always withdraw.
+	"POST /api/v1/projects/{projectId}/compiles/{compileId}/explain": authz.ActAsMember,
+	"POST /api/v1/projects/{projectId}/assistant/drafts":             authz.ActAsMember,
+	"POST /api/v1/assistant/requests/{requestId}/outcome":            authz.ActAsMember,
+	"GET /api/v1/me/assistant-consent":                               authz.ViewContent,
+	"POST /api/v1/me/assistant-consent":                              authz.ActAsMember,
+	"DELETE /api/v1/me/assistant-consent":                            authz.ViewContent,
+	"GET /api/v1/me/assistant":                                       authz.ViewContent,
+	"GET /api/v1/me/join-requests":                                   authz.ViewContent,
+	"GET /api/v1/me/invitations":                                     authz.ViewContent,
 
 	// Connections (FR-7): sending and answering requests and removing a connection are
 	// the row "Edit own profile, connect, ..."; the lists are viewing content.
@@ -449,7 +463,7 @@ func guardPlatform(next http.Handler) http.Handler {
 // Tests pass fakes; run passes the real PostgreSQL, Redis, SMTP and AI service adapters. requireAuth
 // guards the operations the contract secures (httpx.RequireAuth); guardPlatform runs
 // inside it, and limitBody inside that.
-func newRouter(logger *slog.Logger, db, redis, storage, ai healthdomain.Pinger, auth *authhttp.Handler, profile *profilehttp.Handler, media *mediahttp.Handler, social *socialhttp.Handler, notifications *notificationhttp.Handler, messaging *messaginghttp.Handler, moderation *moderationhttp.Handler, realtime *realtimehttp.Handler, embedding *embeddinghttp.Handler, recommendation *recommendationhttp.Handler, projects *projecthttp.Handler, compile *compilehttp.Handler, venues *eventhttp.Handler, requireAuth func(http.Handler) http.Handler) http.Handler {
+func newRouter(logger *slog.Logger, db, redis, storage, ai healthdomain.Pinger, auth *authhttp.Handler, profile *profilehttp.Handler, media *mediahttp.Handler, social *socialhttp.Handler, notifications *notificationhttp.Handler, messaging *messaginghttp.Handler, moderation *moderationhttp.Handler, realtime *realtimehttp.Handler, embedding *embeddinghttp.Handler, recommendation *recommendationhttp.Handler, projects *projecthttp.Handler, compile *compilehttp.Handler, venues *eventhttp.Handler, assistant *assistanthttp.Handler, requireAuth func(http.Handler) http.Handler) http.Handler {
 	checker := healthusecase.New(healthusecase.DefaultTimeout,
 		healthdomain.Dependency{Name: "database", Pinger: db},
 		healthdomain.Dependency{Name: "redis", Pinger: redis},
@@ -472,5 +486,6 @@ func newRouter(logger *slog.Logger, db, redis, storage, ai healthdomain.Pinger, 
 		projectHandler:        projects,
 		compileHandler:        compile,
 		eventHandler:          venues,
+		assistantHandler:      assistant,
 	}, func(next http.Handler) http.Handler { return requireAuth(guardPlatform(limitBody(next))) })
 }

@@ -163,8 +163,10 @@ do not rename them.
   embedding (AI-1: the queue, the worker and the stored vectors), event (FR-14, FR-15.1: venues,
   their research fields, the administrators' changes and audit trail, the file import and the
   automatic import of `docs/venues-sync.md`, whose HTTP feeds are `internal/event/adapter/feeds`), recommendation (AI-2,
-  AI-3: collaborator and project recommendations from the embeddings) and compile (FR-13: the
-  compile jobs, their logs and PDFs; the worker that runs them is `compile/`). Return errors, do not panic.
+  AI-3: collaborator and project recommendations from the embeddings), compile (FR-13: the
+  compile jobs, their logs and PDFs; the worker that runs them is `compile/`) and assistant (AI-7, AI-8: the
+  writing assistant's consent, daily limit and request log; its language model is any OpenAI-compatible chat API
+  through `internal/platform/llm`, set by the `ASSISTANT_*` settings, off when unset). Return errors, do not panic.
   Table-driven tests beside the code they test. Each module is split into layers (clean
   architecture); `backend/internal/health` is the example to copy:
 

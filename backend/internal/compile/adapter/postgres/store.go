@@ -276,8 +276,8 @@ func (s *Store) Running(ctx context.Context, jobID string) (domain.Claimed, erro
 	return domain.Claimed{ID: r.ID.String(), ProjectID: r.ProjectID.String(), MainFilePath: r.MainFilePath, Engine: r.Engine}, nil
 }
 
-// SetSource records what the compile left out.
-func (s *Store) SetSource(ctx context.Context, jobID string, skipped []domain.Skipped, liveConfirmed bool) error {
+// SetSource records what the compile left out and the snapshot of its text files.
+func (s *Store) SetSource(ctx context.Context, jobID string, skipped []domain.Skipped, liveConfirmed bool, texts []byte) error {
 	id, ok := parseUUID(jobID)
 	if !ok {
 		return domain.ErrNotFound
@@ -289,10 +289,59 @@ func (s *Store) SetSource(ctx context.Context, jobID string, skipped []domain.Sk
 	if err != nil {
 		return err
 	}
-	if err := s.q(ctx).SetCompileSource(ctx, sqlcgen.SetCompileSourceParams{ID: id, Skipped: b, LiveTextConfirmed: liveConfirmed}); err != nil {
+	if err := s.q(ctx).SetCompileSource(ctx, sqlcgen.SetCompileSourceParams{ID: id, Skipped: b, LiveTextConfirmed: liveConfirmed, SourceTexts: texts}); err != nil {
 		return fmt.Errorf("record compile source: %w", err)
 	}
 	return nil
+}
+
+// SourceTexts reads the snapshot of a job's text files; nil when there is none.
+func (s *Store) SourceTexts(ctx context.Context, jobID string) ([]byte, error) {
+	id, ok := parseUUID(jobID)
+	if !ok {
+		return nil, domain.ErrNotFound
+	}
+	b, err := s.q(ctx).CompileSourceTexts(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read compile source texts: %w", err)
+	}
+	return b, nil
+}
+
+// FirstError reads a job's status, its first problem when that is an error, and the lines
+// kept around it (AI-7.2).
+func (s *Store) FirstError(ctx context.Context, projectID, jobID string) (domain.FirstError, error) {
+	pid, ok := parseUUID(projectID)
+	id, ok2 := parseUUID(jobID)
+	if !ok || !ok2 {
+		return domain.FirstError{}, domain.ErrNotFound
+	}
+	r, err := s.q(ctx).CompileErrorContext(ctx, sqlcgen.CompileErrorContextParams{ProjectID: pid, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.FirstError{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.FirstError{}, fmt.Errorf("read compile error: %w", err)
+	}
+	out := domain.FirstError{Status: domain.Status(r.Status)}
+	var problems []domain.Problem
+	if err := json.Unmarshal(r.Errors, &problems); err != nil {
+		return domain.FirstError{}, fmt.Errorf("read compile errors: %w", err)
+	}
+	if len(problems) > 0 && problems[0].Severity == domain.SeverityError {
+		out.Error = &problems[0]
+	}
+	if r.ErrorContext != nil {
+		var c domain.ErrorContext
+		if err := json.Unmarshal(r.ErrorContext, &c); err != nil {
+			return domain.FirstError{}, fmt.Errorf("read compile error context: %w", err)
+		}
+		out.Context = &c
+	}
+	return out, nil
 }
 
 // AttachPDF records the PDF as the project's stored file and the job's, in one transaction
@@ -363,6 +412,11 @@ func (s *Store) Finish(ctx context.Context, jobID string, f domain.Finish) (doma
 	}
 	if f.Pages != nil {
 		p.Pages = pgtype.Int4{Int32: int32(min(*f.Pages, 1<<31-1)), Valid: true} //nolint:gosec // capped
+	}
+	if f.ErrorContext != nil {
+		if p.ErrorContext, err = json.Marshal(f.ErrorContext); err != nil {
+			return domain.Job{}, err
+		}
 	}
 	q := s.q(ctx)
 	if err := q.FinishCompileJob(ctx, p); err != nil {

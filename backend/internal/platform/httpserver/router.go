@@ -35,7 +35,10 @@ func newRouter(logger *slog.Logger, si gen.StrictServerInterface, auth func(http
 			writeBodyError(w, err)
 		},
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
-			logger.ErrorContext(r.Context(), "handler failed", slog.Any("error", err))
+			// The access log line carries it (httpx.AccessLog); outside one, log it here.
+			if !httpx.SetError(r.Context(), err) {
+				logger.ErrorContext(r.Context(), "handler failed", slog.String("error", httpx.SafeError(err)))
+			}
 			httpx.WriteError(w, http.StatusInternalServerError, httpx.CodeInternal, "An unexpected error occurred.")
 		},
 	})

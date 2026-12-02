@@ -68,8 +68,16 @@ FROM compile_jobs
 WHERE id = @id AND status = 'running' AND lease_until > now();
 
 -- name: SetCompileSource :exec
-UPDATE compile_jobs SET skipped = @skipped, live_text_confirmed = @live_text_confirmed
+UPDATE compile_jobs SET skipped = @skipped, live_text_confirmed = @live_text_confirmed, source_texts = sqlc.narg(source_texts)
 WHERE id = @id AND status = 'running';
+
+-- name: CompileSourceTexts :one
+-- The text files a running job read (AI-7.2), kept only until it finishes.
+SELECT source_texts FROM compile_jobs WHERE id = @id;
+
+-- name: CompileErrorContext :one
+-- The first error's lines of a finished job (AI-7.2).
+SELECT status, errors, error_context FROM compile_jobs WHERE project_id = @project_id AND id = @id;
 
 -- name: InsertCompilePDF :one
 INSERT INTO stored_files (project_id, purpose, object_key, content_type, size_bytes, scan_status)
@@ -94,7 +102,7 @@ FOR UPDATE;
 UPDATE compile_jobs
 SET status = @status, failure = sqlc.narg(failure), exit_code = sqlc.narg(exit_code),
     duration_ms = @duration_ms, log = sqlc.narg(log), errors = @errors, pages = sqlc.narg(pages),
-    finished_at = now(), lease_until = NULL,
+    finished_at = now(), lease_until = NULL, source_texts = NULL, error_context = sqlc.narg(error_context),
     pdf_file_id = CASE WHEN @status = 'succeeded' THEN pdf_file_id END
 WHERE id = @id;
 
@@ -116,7 +124,7 @@ WHERE j.project_id = @project_id AND j.status NOT IN ('queued', 'running')
 
 -- name: ExpireCompileLeases :many
 UPDATE compile_jobs
-SET status = 'failed', failure = 'worker_lost', finished_at = now(), lease_until = NULL, pdf_file_id = NULL
+SET status = 'failed', failure = 'worker_lost', finished_at = now(), lease_until = NULL, pdf_file_id = NULL, source_texts = NULL
 WHERE status = 'running' AND lease_until <= now()
 RETURNING id, project_id;
 
