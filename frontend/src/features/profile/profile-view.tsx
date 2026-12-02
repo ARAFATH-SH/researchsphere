@@ -12,6 +12,7 @@ import {
 
 import { rsButtonClass } from "@/components/ui/button";
 import { useSession } from "@/features/auth/session";
+import { ActivitySection } from "@/features/feed/user-posts";
 import { homeCard } from "@/features/home/cards";
 
 import { AboutDialog } from "./about-dialog";
@@ -117,6 +118,7 @@ function OtherProfile({ profile }: { profile: Profile }) {
             <ProfileSections
               profile={profile}
               publications={<PublicationsSection profile={profile} />}
+              activity={<ActivitySection userId={profile.userId} />}
             />
           </>
         }
@@ -258,6 +260,7 @@ function OwnProfile({
                   }}
                 />
               }
+              activity={<ActivitySection userId={profile.userId} own />}
             />
           </>
         }

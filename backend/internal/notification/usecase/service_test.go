@@ -66,6 +66,11 @@ func (s *fakeStore) Put(_ context.Context, n domain.Notification) (string, error
 	return n.ID, nil
 }
 
+// PostUnliked deletes the post_like notification; the hand-over is tested on the database.
+func (s *fakeStore) PostUnliked(ctx context.Context, postID, recipientID, _ string) (bool, error) {
+	return s.DeleteFor(ctx, domain.TypePostLike, postID, recipientID)
+}
+
 func (s *fakeStore) Find(_ context.Context, recipientID, id string) (domain.Item, error) {
 	for _, r := range s.rows {
 		if r.ID == id && r.RecipientID == recipientID && s.visible(r) {
@@ -503,7 +508,7 @@ func TestStoreErrors(t *testing.T) {
 // A stored type without a registry entry fails the list instead of sending no link.
 func TestUnknownTypeFails(t *testing.T) {
 	svc, s := newEnv()
-	s.rows = append(s.rows, &domain.Notification{ID: req1, RecipientID: bob, ActorID: ada, Type: "post_like", SubjectID: req2, CreatedAt: s.clock})
+	s.rows = append(s.rows, &domain.Notification{ID: req1, RecipientID: bob, ActorID: ada, Type: "no_such_type", SubjectID: req2, CreatedAt: s.clock})
 	if _, err := svc.List(ctx, bob, "", nil); err == nil || !strings.Contains(err.Error(), "registry") {
 		t.Errorf("List: %v, want a missing registry entry error", err)
 	}
@@ -866,5 +871,76 @@ func TestProjectNoticesTakenBack(t *testing.T) {
 	pub.events = nil
 	if err := svc.ProjectInvitationHandled(ctx, p1, bob); err != nil || len(pub.events) != 0 {
 		t.Errorf("nothing to take back: %v %v", err, pub.events)
+	}
+}
+
+type fakeReasons map[string]string
+
+func (r fakeReasons) RemovalReasons(_ context.Context, _ string, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, id := range ids {
+		if v, ok := r[id]; ok {
+			out[id] = v
+		}
+	}
+	return out, nil
+}
+
+// FR-9.3, FR-9.7, FR-15.2: likes and comments notify the post's author with a link to the
+// post, a deleted post takes them back, and a removal notification carries its reason and
+// links to the feed.
+func TestPostNotifications(t *testing.T) {
+	const (
+		author = "00000000-0000-0000-0000-00000000a001"
+		liker  = "00000000-0000-0000-0000-00000000a002"
+		post   = "00000000-0000-0000-0000-00000000b001"
+		other  = "00000000-0000-0000-0000-00000000b002"
+	)
+	store := newFakeStore()
+	svc := New(store, WithRemovalReasons(fakeReasons{other: "Spam links in the post"}))
+	ctx := t.Context()
+	if err := svc.PostLiked(ctx, post, author, liker); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.PostCommented(ctx, post, author, liker); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ContentRemoved(ctx, domain.TypePostRemoved, other, author); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ContentRemoved(ctx, domain.TypePostLike, other, author); err == nil {
+		t.Error("ContentRemoved accepted a type that is not a removal")
+	}
+	page, err := svc.List(ctx, author, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 3 {
+		t.Fatalf("items = %d, want 3", len(page.Items))
+	}
+	for _, it := range page.Items {
+		switch it.Type {
+		case domain.TypePostLike, domain.TypePostComment:
+			if it.Link != "/posts/"+post || it.Reason != nil {
+				t.Errorf("%s: link %q, reason %v", it.Type, it.Link, it.Reason)
+			}
+		case domain.TypePostRemoved:
+			if it.Link != "/feed" || it.Reason == nil || *it.Reason != "Spam links in the post" || it.ActorID != "" {
+				t.Errorf("removal: %+v", it)
+			}
+		}
+	}
+	if err := svc.PostUnliked(ctx, post, author, liker); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.PostGone(ctx, post); err != nil {
+		t.Fatal(err)
+	}
+	page, err = svc.List(ctx, author, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].Type != domain.TypePostRemoved {
+		t.Errorf("after the post went: %+v", page.Items)
 	}
 }

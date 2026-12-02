@@ -45,7 +45,8 @@ type fakeStore struct {
 	pubs     map[string][]string // user IDs linked, by publication ID
 	nextID   int
 
-	listed [][2]int // limit and offset of each ListUsers call
+	listed  [][2]int            // limit and offset of each ListUsers call
+	filters []domain.UserFilter // the filter of each ListUsers call
 
 	failFind error // returned by the Find, List and Count methods when set
 	failTx   error // returned by every Tx write when set
@@ -143,12 +144,13 @@ func (s *fakeStore) FindUserByID(_ context.Context, id string) (domain.User, err
 }
 
 // ListUsers returns the users newest first; a later ID is a newer user.
-func (s *fakeStore) ListUsers(_ context.Context, limit, offset int) ([]domain.User, error) {
+func (s *fakeStore) ListUsers(_ context.Context, f domain.UserFilter, limit, offset int) ([]domain.User, error) {
 	if s.failFind != nil {
 		return nil, s.failFind
 	}
 	s.listed = append(s.listed, [2]int{limit, offset})
 	users := make([]domain.User, 0, len(s.users))
+	s.filters = append(s.filters, f)
 	for _, u := range s.users {
 		users = append(users, u.User)
 	}
@@ -159,7 +161,7 @@ func (s *fakeStore) ListUsers(_ context.Context, limit, offset int) ([]domain.Us
 	return users[offset:min(offset+limit, len(users))], nil
 }
 
-func (s *fakeStore) CountUsers(context.Context) (int, error) {
+func (s *fakeStore) CountUsers(context.Context, domain.UserFilter) (int, error) {
 	if s.failFind != nil {
 		return 0, s.failFind
 	}

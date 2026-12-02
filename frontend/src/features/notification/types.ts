@@ -20,7 +20,23 @@ const sentences: Partial<Record<string, (name: string, n: Notification) => strin
   project_member_role_changed: (name, n) => `${name} changed your role in ${projectName(n)}.`,
   project_member_removed: (name, n) => `${name} removed you from ${projectName(n)}.`,
   project_ownership_transferred: (name, n) => `${name} made you the owner of ${projectName(n)}.`,
+  post_comment: (name) => `${name} commented on your post.`,
+  post_like: (name, n) => `${likers(name, n.othersCount)} liked your post.`,
+  post_removed: (_, n) => `Your post was removed by ResearchSphere${reasonText(n)}`,
+  comment_removed: (_, n) => `Your comment was removed by ResearchSphere${reasonText(n)}`,
+  post_attachment_blocked: () => "A file you attached to a post was removed because it failed a virus check.",
 };
+
+// likers names who liked a post (FR-9.7): the latest liker, and how many others.
+function likers(name: string, others?: number): string {
+  if (!others || others < 1) return name;
+  return `${name} and ${others} ${others === 1 ? "other" : "others"}`;
+}
+
+// reasonText ends a removal's sentence with the administrator's reason (FR-15.2).
+function reasonText(n: Notification): string {
+  return n.reason ? `: ${n.reason}` : ".";
+}
 
 // projectName names a project notification's subject by its current title, or says "a
 // project" when the subject is gone or hidden (FR-9.2).

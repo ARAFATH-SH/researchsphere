@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,5 +117,25 @@ func TestListUsersFails(t *testing.T) {
 	rec := listUsers(t, &fakeService{err: errors.New("database down")}, "")
 	if rec.Code != http.StatusInternalServerError {
 		t.Errorf("status = %d, want 500", rec.Code)
+	}
+}
+
+// FR-15.3: q and status reach the usecase; its refusals are 400 with the field.
+func TestListUsersFilter(t *testing.T) {
+	svc := &fakeService{}
+	if rec := listUsers(t, svc, "?q=ada&status=restricted"); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+	}
+	if svc.filter != (domain.UserFilter{Q: "ada", Status: "restricted"}) {
+		t.Errorf("filter = %+v", svc.filter)
+	}
+	for _, tt := range []struct {
+		err   error
+		field string
+	}{{domain.ErrInvalidUserQuery, "q"}, {domain.ErrInvalidUserStatus, "status"}} {
+		rec := listUsers(t, &fakeService{err: tt.err}, "?status=x")
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"field":"`+tt.field+`"`) {
+			t.Errorf("%v: %d %s", tt.err, rec.Code, rec.Body)
+		}
 	}
 }

@@ -10,7 +10,8 @@ describe("readSearch", () => {
   it.each([
     ["projects", "projects"],
     ["people", "people"],
-    ["posts", "people"],
+    ["posts", "posts"],
+    ["post", "people"],
   ])("reads type %j as the %s tab", (type, tab) => {
     expect(readSearch(new URLSearchParams(`q=ada&type=${type}`)).type).toBe(tab);
   });

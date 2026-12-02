@@ -67,7 +67,7 @@ Run these from the repository root. `make help` prints the current list.
 | `make purge-unverified` | Run the FR-17.4 purge once now, with the `.env` settings: delete the accounts still unverified `UNVERIFIED_ACCOUNT_DAYS` (7) after sign-up, except those at `TEST_EMAIL_DOMAINS` outside production, and log what it deleted. The API also runs it every hour |
 | `make send-digests` | Run the FR-16.11 unread message digest once now, with the `.env` settings: email each verified, not suspended user with the digest on who has messages unread for 24 hours that no digest counted yet and got no digest in the last 24 hours (at most 200 users a run), and log how many it sent. The API also runs it every hour. Mail goes to Mailpit locally (test-domain accounts included); needs `make migrate` and `UNSUBSCRIBE_SECRET` |
 | `make venue-sync [dry=1] [sources=ccfddl,hci_deadlines,openalex]` | Run the FR-14.5 automatic venue import once now with the `.env` settings (`docs/venues-sync.md`) and print each source's counts: created, updated, unchanged, skipped, rejected, errors, and the commit read. `dry=1` reads the sources and writes no venue and stores nothing it read. Reads the live sources: needs `VENUE_SYNC_CONTACT_EMAIL` and `make migrate`. The API also runs it daily when `VENUE_SYNC_DAILY=true`; an administrator starts it with `POST /api/v1/admin/venues/sync` |
-| `make embed-backfill` | Queue every verified, not suspended profile, every project and every venue not removed, for its AI embedding once (AI-1.5), at low priority, then exit; the running API's worker embeds them, skipping a profile whose text and model have not changed. Run it once after migration 000028 on a database with existing profiles, and after 000041 (title-and-abstract vectors, AI-6.1). Needs `make migrate`; the API needs the AI service (`AI_SERVICE_TOKEN`) to embed |
+| `make embed-backfill` | Queue every verified, not suspended profile, every project, every venue not removed and every post neither deleted nor removed, for its AI embedding once (AI-1.5), at low priority, then exit; the running API's worker embeds them, skipping a profile whose text and model have not changed. Run it once after migration 000028 on a database with existing profiles, after 000041 (title-and-abstract vectors, AI-6.1), and after 000043 (post search, AI-5.3). Needs `make migrate`; the API needs the AI service (`AI_SERVICE_TOKEN`) to embed |
 | `make backfill-main-tex` | Give the starting `main.tex` (FR-10.4) to every project that has no file, one transaction per project, and print how many. Idempotent: a project with any file is left alone. Run it once in every environment after migration 000035 (`docs/deploy.md`). Needs `make migrate` |
 | `make calibrate-recs` | Fit the AI-2.2 recommendation score map on the sample TUNING split only (2,000 queries, seed 17) and print `RECS_SCORE_MODEL`, `RECS_SCORE_SLOPE` and `RECS_SCORE_INTERCEPT` with a calibration table; then check that map on profile-project pairs of the tuning split, both directions (slice 19), and print `RECS_PROJECT_SCORE_SLOPE` and `RECS_PROJECT_SCORE_INTERCEPT` when it does not hold; put them into the config defaults and `.env.example`. Needs the sample projects too (`make sample-data projects=1`). Run it again whenever the embedding model changes (`docs/evaluation.md`). Needs the 10,000 embedded sample profiles and `APP_ENV=development`; reads only |
 | `make eval-recs` | Measure NFR-6 collaborator matching on the held-out sample TEST split: recall@10 (capped), precision@10 and standard recall@10 against "relevant = same main cluster" and, beside it, "shares the main or second cluster", ranked as the endpoint ranks, with the score percentiles of random and top-10 pairs per group; then the same for project matching in both directions (AI-3.1 profile -> project, AI-2.3 project -> profile). Write the results into `docs/evaluation.md`. Never tune on its output. Needs `APP_ENV=development`; reads only |
@@ -159,7 +159,10 @@ do not rename them.
 ## Conventions
 
 - **Go:** one application (modular monolith). Modules live in `backend/internal/<module>`: health,
-  then auth, profile, media, social, project, event, notification, messaging, moderation, realtime,
+  then auth, profile, media, social (connections and blocks, and the feed of FR-8: posts, likes,
+  comments, their reports, post attachments and link previews; the previews' page reader is
+  `internal/social/adapter/linkpreview`, which fetches only through `internal/platform/safehttp`),
+  project, event, notification, messaging, moderation, realtime,
   embedding (AI-1: the queue, the worker and the stored vectors), event (FR-14, FR-15.1: venues,
   their research fields, the administrators' changes and audit trail, the file import and the
   automatic import of `docs/venues-sync.md`, whose HTTP feeds are `internal/event/adapter/feeds`), recommendation (AI-2,
@@ -176,7 +179,7 @@ do not rename them.
   | `internal/<module>/usecase` | Business logic | Standard library and its own `domain` |
   | `internal/<module>/adapter/http` | Handlers for the module's operations in `api/gen` | domain, usecase, `platform`, `api/gen` |
   | `internal/<module>/adapter/postgres`, `adapter/redis` | Implementations of the domain interfaces | domain, `platform`, pgx, go-redis |
-  | `internal/platform` | Config, logging, database pool, Redis client, object storage, HTTP server, middleware, error shape | Libraries and `api/gen`; never a module |
+  | `internal/platform` | Config, logging, database pool, Redis client, object storage, HTTP server, middleware, error shape; `safehttp`, the only client for addresses users give (FR-8.8: public addresses only, checked on every redirect and dialled as checked) | Libraries and `api/gen`; never a module |
   | `internal/api/gen` | Code generated from `docs/openapi.yaml` (do not edit) | |
   | `cmd/api` | The only place that wires modules and platform together | Everything |
 
@@ -212,7 +215,8 @@ do not rename them.
   | `features/<module>/` | Code for one feature, named after the backend module (health, auth, profile, social, project, event, notification, messaging); created when the module has code |
   | `features/realtime/` | The one WebSocket client of a tab (`socket.ts`), its event types and React hooks; the stores of each feature listen to it |
   | `features/moderation/` | Warnings (banner and page) and the administrator's reports, actions and user history. It spans the backend's `moderation` module and the reports of `messaging` |
-| `features/search/` | The search page, which spans modules: its People tab uses the profile module's search API; Projects and Posts tabs join it with their slices |
+| `features/search/` | The search page, which spans modules: its People tab uses the profile module's search API, its Projects tab the project module's and its Posts tab the feed's |
+| `features/feed/` | The feed of the backend's `social` module (FR-8, slice 27): the composer, the post card (text through `PostText` only, never as HTML), comments, the post menu and reports, the Home feed, `/posts/[id]`, the profile's Activity card and `/profile/[id]/posts`. `features/social/` keeps connections and blocks |
 
   Every API call goes through `lib/api/client.ts`, never a hand-written `fetch`. The browser
   calls `/api/v1` on its own origin and `next.config.ts` forwards it to `API_URL`, which is
@@ -225,7 +229,8 @@ do not rename them.
   (FR-12.2), without cookies: the one request that leaves the app's origin besides the WebSockets.
   The third is the sync server's WebSocket at `NEXT_PUBLIC_SYNC_URL` (`docs/sync.md`): only
   `features/project/workspace/collab/link.ts` imports `@hocuspocus/provider`, and only
-  `features/project/workspace/compile/pdf/load-pdf.ts` imports `pdfjs-dist` (the PDF viewer, slice 23). Every session refresh goes through `refreshSession` in `lib/api/client.ts`,
+  `features/project/workspace/compile/pdf/load-pdf.ts` imports `pdfjs-dist` (the PDF viewer, slice 23; a post's PDF
+  attachment opens through it too, `features/feed/pdf-viewer-dialog.tsx`). Every session refresh goes through `refreshSession` in `lib/api/client.ts`,
   so tabs take turns. Jest tests (`*.test.ts(x)`) sit beside the
   code they test and mock the API module, not the network. `frontend/jest.setup.ts` fails any test that
   calls `console.error`; its allowlist is only for documented third-party noise. The default

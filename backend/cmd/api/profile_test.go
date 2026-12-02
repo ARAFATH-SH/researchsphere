@@ -142,6 +142,7 @@ func TestProfileRoutesAreGuarded(t *testing.T) {
 
 		"GET /api/v1/search/people":   authz.ViewContent,
 		"GET /api/v1/search/projects": authz.ViewContent,
+		"GET /api/v1/search/posts":    authz.ViewContent,
 
 		// Another user's connections (FR-7.4); TestConnectionRoutesAreGuarded covers it too.
 		"GET /api/v1/profiles/{userId}/connections": authz.ViewContent,

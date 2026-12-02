@@ -36,6 +36,9 @@ func (f fakeService) Warn(context.Context, string, string, domain.Input) (domain
 func (f fakeService) Restrict(context.Context, string, string, domain.RestrictInput) (domain.Action, error) {
 	return f.action()
 }
+func (f fakeService) RemoveContent(context.Context, string, domain.ContentKind, string, domain.Input) (domain.Action, error) {
+	return f.action()
+}
 func (f fakeService) Lift(context.Context, string, string, domain.ReverseInput) error { return f.err }
 func (f fakeService) Suspend(context.Context, string, string, domain.SuspendInput) (domain.Action, error) {
 	return f.action()

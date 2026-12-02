@@ -91,7 +91,7 @@ const unverifiedPurgeInterval = time.Hour
 func main() {
 	purgeOnce := flag.Bool("purge-unverified", false, "delete the accounts still unverified after UNVERIFIED_ACCOUNT_DAYS once (FR-17.4), then exit; make purge-unverified runs it")
 	digestsOnce := flag.Bool("send-digests", false, "send the unread message digests now due once (FR-16.11), then exit; make send-digests runs it")
-	backfillOnce := flag.Bool("embed-backfill", false, "queue every verified, not suspended profile for embedding once (AI-1.5), then exit; make embed-backfill runs it")
+	backfillOnce := flag.Bool("embed-backfill", false, "queue every eligible profile, project, venue and post for embedding once (AI-1.5), then exit; make embed-backfill runs it")
 	venueSyncOnce := flag.Bool("venue-sync", false, "run the automatic venue import once now (FR-14.5), print each source's counts, then exit; make venue-sync runs it")
 	venueSyncDry := flag.Bool("dry-run", false, "with -venue-sync: read the sources and report, writing no venue")
 	venueSyncSources := flag.String("sources", "", "with -venue-sync: comma-separated sources (ccfddl, hci_deadlines, openalex); all when empty")
@@ -190,8 +190,9 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 	realtime.events.sync = syncEv
 	go realtime.hub.Run(ctx)
 	titles := &subjectTitles{}
+	reasons := &feedReasons{}
 	notifications := notificationusecase.New(notificationpg.NewStore(pool), notificationusecase.WithPublisher(realtime.events),
-		notificationusecase.WithSubjectTitles(titles))
+		notificationusecase.WithSubjectTitles(titles), notificationusecase.WithRemovalReasons(reasons))
 	messageLimiter := messagingredis.New(rdb)
 	defer func() { _ = messageLimiter.Close() }()
 	// Messaging asks social who is connected or blocked, and social tells messaging about
@@ -217,8 +218,6 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 	fileChecks := mediausecase.NewAttachments(images, imaging.Codec{})
 	messaging.UseFiles(messagingusecase.FileDeps{Intake: fileIntake{media: fileChecks}, Objects: files})
 	go messaging.RunAttachmentPurge(ctx, attachmentPurgeInterval)
-	go mediausecase.NewScanWorker(mediaStore, postgres.NewTransactor(pool), scanObjects{files: files}, files, clamav.New(cfg.ClamAVAddr, cfg.ClamAVMaxBytes),
-		scanListener{messaging: messaging, notifications: notifications, logger: logger}, logger).Run(ctx)
 
 	lookups := profileredis.New(rdb)
 	defer func() { _ = lookups.Close() }()
@@ -263,6 +262,23 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 	moderation := moderationusecase.New(moderationStore, postgres.NewTransactor(pool), moderationAccounts{auth: auth, events: realtime.events},
 		moderationReports{messaging: messaging}, moderationNotifier{notifications: notifications},
 		moderationMailer{mailer: mailer}, time.Now, logger)
+	// The feed (FR-8): posts, likes, comments, their reports and post search (AI-5.3). An
+	// administrator's removal (FR-15.2) is a moderation action that hides the item here.
+	feed := newFeed(pool, connectLimiter, standings, notifications, feedSearch{
+		embedder: feedQueryEmbedder{q: queryEmbedder{ai: ai}},
+		vectors:  feedQueryVectors{cache: lookups.QueryVectors()},
+		timeout:  cfg.SearchAITimeout,
+	}, postFeed{pool: pool, rdb: rdb, files: files, images: images, cfg: cfg}, logger)
+	reasons.feed = feed
+	// Post attachments (FR-8.7) never attached expire; link previews (FR-8.8) are fetched by
+	// the server only, through the safe client.
+	go feed.RunAttachmentSweep(ctx, uploadSweepInterval)
+	go feed.RunPreviews(ctx)
+	// The malware scan (FR-16.7, FR-12.2, FR-8.7) takes every pending stored file; it tells
+	// messaging and the feed what it found, so it starts once both exist.
+	go mediausecase.NewScanWorker(mediaStore, postgres.NewTransactor(pool), scanObjects{files: files}, files, clamav.New(cfg.ClamAVAddr, cfg.ClamAVMaxBytes),
+		scanListener{messaging: messaging, feed: feed, notifications: notifications, logger: logger}, logger).Run(ctx)
+	moderation.UseContent(moderationContent{feed: feed})
 	// The embedding worker makes profile embeddings from the queue the database triggers
 	// fill (AI-1.5), every 5 s.
 	embeddings, embedWorker := newEmbeddings(pool, ai, logger)
@@ -315,7 +331,7 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 		authhttp.NewHandler(auth, authhttp.CookieConfig{Secure: cfg.CookieSecure}),
 		profilehttp.NewHandler(profiles),
 		mediahttp.NewHandler(images),
-		socialhttp.NewHandler(social),
+		socialhttp.NewHandler(social).WithFeed(feed),
 		notificationhttp.NewHandler(notifications),
 		messaginghttp.NewHandler(messaging, messaginghttp.WithDigests(digests)),
 		moderationhttp.NewHandler(moderation),

@@ -42,18 +42,20 @@ const shownSkills = 6;
 
 // The main column's sections in the order of design/screens/Profile.html, one card each.
 // publications is the Publications card (publications-section.tsx), passed in by the page
-// and placed after "Research interests & skills". Activity (FR-8.6) is not built yet and is
-// left out. On the owner's profile each section has a pencil or "+" and an empty one shows
+// and placed after "Research interests & skills". activity is the Activity card (FR-8.6,
+// features/feed/user-posts.tsx), last, as in the design. On the owner's profile each section has a pencil or "+" and an empty one shows
 // the dashed empty-state card with a button to fill it in; on anyone else's an empty section
 // is hidden.
 export function ProfileSections({
   profile,
   edit,
   publications,
+  activity,
 }: {
   profile: Profile;
   edit?: EditControls;
   publications?: ReactNode;
+  activity?: ReactNode;
 }) {
   return (
     <>
@@ -83,6 +85,7 @@ export function ProfileSections({
         </ShowAll>
       </Section>
       <LanguagesSection entries={profile.languages} edit={edit} />
+      {activity}
     </>
   );
 }

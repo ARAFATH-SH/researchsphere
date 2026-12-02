@@ -12,6 +12,7 @@ import (
 	messagingusecase "github.com/ARAFATH-SH/researchsphere/backend/internal/messaging/usecase"
 	notificationusecase "github.com/ARAFATH-SH/researchsphere/backend/internal/notification/usecase"
 	"github.com/ARAFATH-SH/researchsphere/backend/internal/platform/storage"
+	socialusecase "github.com/ARAFATH-SH/researchsphere/backend/internal/social/usecase"
 )
 
 // Message attachments (FR-16.7) join three modules: messaging decides who may upload, send and
@@ -62,6 +63,7 @@ func (o scanObjects) Get(ctx context.Context, key string) (io.ReadCloser, error)
 // scanListener tells messaging and notification what the scan found.
 type scanListener struct {
 	messaging     *messagingusecase.Service
+	feed          *socialusecase.FeedService
 	notifications *notificationusecase.Service
 	logger        *slog.Logger
 }
@@ -71,12 +73,26 @@ var _ mediadomain.ScanListener = scanListener{}
 // Infected writes the uploader's notification in the scan's transaction. A file that is not an
 // attachment, such as a project figure (FR-12.2, owned by its project), tells nobody: the
 // figure shows as infected in the project's file list.
+//
+// A post attachment (FR-8.7) loses its display copy at once; its author is told when it is on
+// a post. One not attached yet tells nobody: the composer shows its status and a post refuses
+// it.
 func (l scanListener) Infected(ctx context.Context, fileID, ownerID string) error {
 	conversationID, found, err := l.messaging.AttachmentConversation(ctx, fileID)
-	if err != nil || !found {
+	if err != nil {
 		return err
 	}
-	return l.notifications.AttachmentBlocked(ctx, conversationID, ownerID)
+	if found {
+		return l.notifications.AttachmentBlocked(ctx, conversationID, ownerID)
+	}
+	if l.feed == nil {
+		return nil
+	}
+	postID, found, err := l.feed.AttachmentInfected(ctx, fileID)
+	if err != nil || !found || postID == nil {
+		return err
+	}
+	return l.notifications.PostAttachmentBlocked(ctx, *postID, ownerID)
 }
 
 // Scanned sends attachment.updated; the publisher waits for the commit.

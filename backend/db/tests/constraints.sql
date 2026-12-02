@@ -796,13 +796,128 @@ SELECT pg_temp.expect_error('Post: linked to a publication or a project, not bot
 SELECT pg_temp.expect_error('Post: a removal needs a reason (FR-15.2)',
     $s$UPDATE posts SET removed_at = now() WHERE id = '00000000-0000-0000-0000-0000000000e1'$s$, '23514');
 SELECT pg_temp.expect_ok('Post: a removal with a reason is accepted (FR-15.2)',
-    $s$UPDATE posts SET removed_at = now(), removal_reason = 'spam' WHERE id = '00000000-0000-0000-0000-0000000000e1'$s$);
+    $s$UPDATE posts SET removed_at = now(), removal_reason = 'Spam links in the post' WHERE id = '00000000-0000-0000-0000-0000000000e1'$s$);
 SELECT pg_temp.expect_error('Comment: more than 2,000 characters is refused (FR-8.4)',
     $s$INSERT INTO post_comments (post_id, author_id, body)
        VALUES ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-000000000002', repeat('a', 2001))$s$, '23514');
 SELECT pg_temp.expect_error('Comment: a removal needs a reason (FR-15.2)',
     $s$INSERT INTO post_comments (post_id, author_id, body, removed_at)
        VALUES ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-000000000002', 'Hi', now())$s$, '23514');
+SELECT pg_temp.expect_error('Post: a removal reason has at least 10 characters (FR-15.2)',
+    $s$INSERT INTO posts (author_id, body, removed_at, removal_reason)
+       VALUES ('00000000-0000-0000-0000-000000000001', 'Short', now(), 'spam')$s$, '23514');
+SELECT pg_temp.expect_error('Post: only a removed post names who removed it',
+    $s$INSERT INTO posts (author_id, body, removed_by)
+       VALUES ('00000000-0000-0000-0000-000000000001', 'Not removed', '00000000-0000-0000-0000-000000000002')$s$, '23514');
+SELECT pg_temp.expect_error('Post: not edited before it was written',
+    $s$INSERT INTO posts (author_id, body, edited_at)
+       VALUES ('00000000-0000-0000-0000-000000000001', 'Edited', now() - interval '1 day')$s$, '23514');
+SELECT pg_temp.expect_error('Comment: a removal reason has at least 10 characters (FR-15.2)',
+    $s$INSERT INTO post_comments (post_id, author_id, body, removed_at, removal_reason)
+       VALUES ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-000000000002', 'Hi', now(), 'rude')$s$, '23514');
+SELECT pg_temp.expect_true('Post: a new post is queued for its embedding (AI-1.5)', $q$
+    SELECT EXISTS (SELECT 1 FROM embedding_jobs j JOIN posts p ON p.id = j.owner_id
+                   WHERE j.owner_type = 'post' AND p.body = repeat('a', 5000))$q$);
+INSERT INTO posts (id, author_id, body) VALUES
+    ('00000000-0000-0000-0000-000000000f41', '00000000-0000-0000-0000-000000000001', 'To be deleted');
+DELETE FROM embedding_jobs WHERE owner_type = 'post' AND owner_id = '00000000-0000-0000-0000-000000000f41';
+UPDATE posts SET body = 'Edited text', edited_at = now() WHERE id = '00000000-0000-0000-0000-000000000f41';
+SELECT pg_temp.expect_true('Post: an edit queues the embedding again (AI-1.5)', $q$
+    SELECT EXISTS (SELECT 1 FROM embedding_jobs WHERE owner_type = 'post'
+                   AND owner_id = '00000000-0000-0000-0000-000000000f41')$q$);
+INSERT INTO post_embeddings (post_id, model, content_hash, embedding) VALUES
+    ('00000000-0000-0000-0000-000000000f41', 'test-model@1', repeat('5', 64), array_fill(0.5::real, ARRAY[768])::vector);
+UPDATE posts SET deleted_at = now() WHERE id = '00000000-0000-0000-0000-000000000f41';
+SELECT pg_temp.expect_true('Post: a deleted post loses its embedding and job (AI-5.3)', $q$
+    SELECT NOT EXISTS (SELECT 1 FROM post_embeddings WHERE post_id = '00000000-0000-0000-0000-000000000f41')
+       AND NOT EXISTS (SELECT 1 FROM embedding_jobs WHERE owner_type = 'post'
+                       AND owner_id = '00000000-0000-0000-0000-000000000f41')$q$);
+SELECT pg_temp.expect_true('Post: a removed post loses its job (FR-15.2)', $q$
+    SELECT NOT EXISTS (SELECT 1 FROM embedding_jobs WHERE owner_type = 'post'
+                       AND owner_id = '00000000-0000-0000-0000-0000000000e1')$q$);
+
+INSERT INTO publications (id, title, created_by) VALUES
+    ('00000000-0000-0000-0000-000000000f45', 'Bob''s linked paper', '00000000-0000-0000-0000-000000000002');
+INSERT INTO user_publications (user_id, publication_id, confirmed_at) VALUES
+    ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000f45', now());
+INSERT INTO project_members (project_id, user_id, role) VALUES
+    ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000002', 'viewer');
+INSERT INTO posts (id, author_id, body, publication_id) VALUES
+    ('00000000-0000-0000-0000-000000000f43', '00000000-0000-0000-0000-000000000002', 'My paper', '00000000-0000-0000-0000-000000000f45');
+INSERT INTO posts (id, author_id, body, project_id) VALUES
+    ('00000000-0000-0000-0000-000000000f44', '00000000-0000-0000-0000-000000000002', 'My project', '00000000-0000-0000-0000-0000000000a1');
+DELETE FROM user_publications
+WHERE user_id = '00000000-0000-0000-0000-000000000002' AND publication_id = '00000000-0000-0000-0000-000000000f45';
+DELETE FROM project_members
+WHERE user_id = '00000000-0000-0000-0000-000000000002' AND project_id = '00000000-0000-0000-0000-0000000000a1';
+SELECT pg_temp.expect_true('Post: unlinking the publication or leaving the project drops the link, the post stays (FR-8.1)', $q$
+    SELECT (SELECT publication_id IS NULL FROM posts WHERE id = '00000000-0000-0000-0000-000000000f43')
+       AND (SELECT project_id IS NULL FROM posts WHERE id = '00000000-0000-0000-0000-000000000f44')$q$);
+
+INSERT INTO post_comments (id, post_id, author_id, body) VALUES
+    ('00000000-0000-0000-0000-000000000f42', '00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-000000000002', 'Reported');
+INSERT INTO post_reports (post_id, reporter_id, reason) VALUES
+    ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-000000000002', 'spam');
+SELECT pg_temp.expect_error('Post report: one open report per reporter and post',
+    $s$INSERT INTO post_reports (post_id, reporter_id, reason)
+       VALUES ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-000000000002', 'other')$s$, '23505');
+SELECT pg_temp.expect_ok('Post report: a comment of the post is another item',
+    $s$INSERT INTO post_reports (post_id, comment_id, reporter_id, reason)
+       VALUES ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-000000000f42',
+               '00000000-0000-0000-0000-000000000002', 'harassment')$s$);
+SELECT pg_temp.expect_error('Post report: one open report per reporter and comment',
+    $s$INSERT INTO post_reports (post_id, comment_id, reporter_id, reason)
+       VALUES ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-000000000f42',
+               '00000000-0000-0000-0000-000000000002', 'spam')$s$, '23505');
+SELECT pg_temp.expect_error('Post report: the comment belongs to the post',
+    $s$INSERT INTO post_reports (post_id, comment_id, reporter_id, reason)
+       VALUES ('00000000-0000-0000-0000-0000000000e3', '00000000-0000-0000-0000-000000000f42',
+               '00000000-0000-0000-0000-000000000001', 'spam')$s$, '23503');
+SELECT pg_temp.expect_error('Post report: a known reason',
+    $s$INSERT INTO post_reports (post_id, reporter_id, reason)
+       VALUES ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-000000000001', 'boring')$s$, '23514');
+SELECT pg_temp.expect_error('Post report: resolved together with its outcome',
+    $s$UPDATE post_reports SET resolved_at = now()
+       WHERE post_id = '00000000-0000-0000-0000-0000000000e1' AND comment_id IS NULL$s$, '23514');
+UPDATE post_reports SET resolved_at = now(), outcome = 'dismissed'
+WHERE post_id = '00000000-0000-0000-0000-0000000000e1' AND comment_id IS NULL;
+SELECT pg_temp.expect_ok('Post report: a new report once the earlier one is resolved',
+    $s$INSERT INTO post_reports (post_id, reporter_id, reason)
+       VALUES ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-000000000002', 'spam')$s$);
+
+SELECT pg_temp.expect_error('Moderation action: a removal names its post or comment (FR-15.2)',
+    $s$INSERT INTO moderation_actions (user_id, action, reason)
+       VALUES ('00000000-0000-0000-0000-000000000001', 'post_removed', 'A reason of ten or more')$s$, '23514');
+SELECT pg_temp.expect_error('Moderation action: only a removal names content',
+    $s$INSERT INTO moderation_actions (user_id, action, reason, content_id, warning_id)
+       VALUES ('00000000-0000-0000-0000-000000000001', 'suspension', 'A reason of ten or more', gen_random_uuid(), NULL)$s$, '23514');
+SELECT pg_temp.expect_ok('Moderation action: a comment removal resolving a report (FR-15.2)',
+    $s$INSERT INTO moderation_actions (user_id, action, reason, content_id, report_id)
+       VALUES ('00000000-0000-0000-0000-000000000002', 'comment_removed', 'A reason of ten or more',
+               '00000000-0000-0000-0000-000000000f42', gen_random_uuid())$s$);
+
+INSERT INTO notifications (user_id, type, actor_id, entity_id) VALUES
+    ('00000000-0000-0000-0000-000000000001', 'post_like', '00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-0000000000e1');
+SELECT pg_temp.expect_error('Notification: one like notification per author and post (FR-9.7)',
+    $s$INSERT INTO notifications (user_id, type, actor_id, entity_id)
+       VALUES ('00000000-0000-0000-0000-000000000001', 'post_like', '00000000-0000-0000-0000-000000000003',
+               '00000000-0000-0000-0000-0000000000e1')$s$, '23505');
+INSERT INTO notifications (user_id, type, actor_id, entity_id) VALUES
+    ('00000000-0000-0000-0000-000000000001', 'post_comment', '00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-0000000000e1');
+SELECT pg_temp.expect_error('Notification: one comment notification per author, commenter and post (FR-9.3)',
+    $s$INSERT INTO notifications (user_id, type, actor_id, entity_id)
+       VALUES ('00000000-0000-0000-0000-000000000001', 'post_comment', '00000000-0000-0000-0000-000000000002',
+               '00000000-0000-0000-0000-0000000000e1')$s$, '23505');
+SELECT pg_temp.expect_ok('Notification: another commenter on the same post',
+    $s$INSERT INTO notifications (user_id, type, actor_id, entity_id)
+       VALUES ('00000000-0000-0000-0000-000000000001', 'post_comment', '00000000-0000-0000-0000-000000000003',
+               '00000000-0000-0000-0000-0000000000e1')$s$);
+SELECT pg_temp.expect_error('Notification: a removal has no actor (FR-15.2)',
+    $s$INSERT INTO notifications (user_id, type, actor_id, entity_id)
+       VALUES ('00000000-0000-0000-0000-000000000001', 'post_removed', '00000000-0000-0000-0000-000000000002', gen_random_uuid())$s$, '23514');
+SELECT pg_temp.expect_ok('Notification: a removal is a system notification (FR-15.2)',
+    $s$INSERT INTO notifications (user_id, type, entity_id)
+       VALUES ('00000000-0000-0000-0000-000000000001', 'comment_removed', gen_random_uuid())$s$);
 
 -- ---------------------------------------------------------------------------
 -- Membership: one role per user, exactly one owner per project (FR-10.5, FR-11)

@@ -10,6 +10,10 @@ export type ReportedMessage = components["schemas"]["ReportedMessage"];
 export type ModerationAction = components["schemas"]["ModerationAction"];
 export type ModerationHistory = components["schemas"]["ModerationHistory"];
 export type ReportReason = components["schemas"]["ReportReason"];
+export type PostReport = components["schemas"]["PostReport"];
+export type PostReportPage = components["schemas"]["PostReportPage"];
+export type PostReportDetail = components["schemas"]["PostReportDetail"];
+export type ReportedContent = components["schemas"]["ReportedContent"];
 
 export type ReportStatus = "open" | "resolved";
 
@@ -68,6 +72,50 @@ export async function dismissMessageReport(reportId: string, note?: string): Pro
       }),
     ),
   );
+}
+
+// listPostReports returns one page of reports of posts and comments, newest first (FR-15.2).
+export async function listPostReports(status: ReportStatus, page: number): Promise<Result<PostReportPage>> {
+  return withData(await call(() => api.GET("/admin/post-reports", { params: { query: { status, page } } })));
+}
+
+// getPostReport returns a report with the reported post (and comment) as they are now, deleted
+// or removed included (FR-15.2).
+export async function getPostReport(reportId: string): Promise<Result<PostReportDetail>> {
+  return withData(await call(() => api.GET("/admin/post-reports/{reportId}", { params: { path: { reportId } } })));
+}
+
+// dismissPostReport closes a post report with no consequence; the note is for administrators.
+export async function dismissPostReport(reportId: string, note?: string): Promise<Result<PostReport>> {
+  return withData(
+    await call(() =>
+      api.POST("/admin/post-reports/{reportId}/resolve", {
+        params: { path: { reportId } },
+        body: { outcome: "dismissed", ...(note ? { note } : {}) },
+      }),
+    ),
+  );
+}
+
+// removeContent removes a post or a comment for everyone with a reason its author is shown
+// (FR-15.2), resolving the report it came from.
+export async function removeContent(
+  kind: "post" | "comment",
+  id: string,
+  body: ActionInput,
+): Promise<Result<ModerationAction>> {
+  return withData(
+    await call(() =>
+      kind === "post"
+        ? api.POST("/admin/posts/{postId}/removal", { params: { path: { postId: id } }, body })
+        : api.POST("/admin/comments/{commentId}/removal", { params: { path: { commentId: id } }, body }),
+    ),
+  );
+}
+
+// reportedAttachmentHref is the audited download of a reported post's attachment.
+export function reportedAttachmentHref(reportId: string, attachmentId: string): string {
+  return `/api/v1/admin/post-reports/${reportId}/attachments/${attachmentId}`;
 }
 
 // warnUser warns a user (FR-15.5).

@@ -11,6 +11,7 @@ import type { Result } from "@/lib/api/call";
 import {
   type ActionInput,
   dismissMessageReport,
+  dismissPostReport,
   liftRestriction,
   restoreUser,
   restrictUser,
@@ -53,6 +54,9 @@ type ActionDialogProps = {
   userId?: string;
   // reportId resolves that report with the action; dismiss needs it. Lift and restore name none.
   reportId?: string;
+  // reportKind says which list reportId is in: a reported conversation (the default) or a
+  // reported post or comment (FR-15.2).
+  reportKind?: "message" | "post";
   restrictionId?: string;
   onClose: () => void;
   onDone: () => void;
@@ -63,10 +67,10 @@ type ActionDialogProps = {
 type Run = (input: ActionInput, days: number | null) => Promise<Result<unknown>>;
 
 // run sends the action. It reads a kind's IDs here, so each dialog names only those it has.
-function runner({ kind, userId = "", reportId = "", restrictionId = "" }: ActionDialogProps): Run {
+function runner({ kind, userId = "", reportId = "", restrictionId = "", reportKind = "message" }: ActionDialogProps): Run {
   switch (kind) {
     case "dismiss":
-      return ({ note }) => dismissMessageReport(reportId, note);
+      return ({ note }) => (reportKind === "post" ? dismissPostReport(reportId, note) : dismissMessageReport(reportId, note));
     case "warn":
       return (input) => warnUser(userId, input);
     case "restrict":

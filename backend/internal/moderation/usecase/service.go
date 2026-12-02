@@ -42,6 +42,7 @@ type Service struct {
 	tx       domain.Transactor
 	accounts domain.Accounts
 	reports  domain.Reports
+	content  domain.Content
 	notifier domain.Notifier
 	mailer   domain.Mailer
 	now      func() time.Time
@@ -53,6 +54,53 @@ func New(store domain.Store, tx domain.Transactor, accounts domain.Accounts, rep
 	notifier domain.Notifier, mailer domain.Mailer, now func() time.Time, logger *slog.Logger,
 ) *Service {
 	return &Service{store: store, tx: tx, accounts: accounts, reports: reports, notifier: notifier, mailer: mailer, now: now, logger: logger}
+}
+
+// UseContent lets the service remove posts and comments (FR-15.2). Without it RemoveContent
+// fails.
+func (s *Service) UseContent(c domain.Content) {
+	s.content = c
+}
+
+// RemoveContent hides a post or comment for everyone, records the action with its reason and
+// emails the author the reason only (FR-15.2, FR-15.8). The author must not be an administrator
+// (FR-15.10). ErrNotFound for an unknown or deleted item, ErrAlreadyRemoved for a removed one.
+// A report named in the input must be about this item.
+func (s *Service) RemoveContent(ctx context.Context, adminID string, kind domain.ContentKind, id string, in domain.Input) (domain.Action, error) {
+	reason, note, err := cleanTexts(in.Reason, in.Note)
+	if err != nil {
+		return domain.Action{}, err
+	}
+	if s.content == nil {
+		return domain.Action{}, fmt.Errorf("moderation: no content remover")
+	}
+	authorID, removed, err := s.content.Author(ctx, kind, id)
+	if err != nil {
+		return domain.Action{}, err
+	}
+	if removed {
+		return domain.Action{}, domain.ErrAlreadyRemoved
+	}
+	action := domain.ActionPostRemoved
+	if kind == domain.ContentComment {
+		action = domain.ActionCommentRemoved
+	}
+	act, target, err := s.act(ctx, adminID, authorID, nil, note, func(ctx context.Context, _ domain.Account, _ time.Time) (domain.NewAction, error) {
+		if err := s.content.Remove(ctx, kind, id, authorID, adminID, reason); err != nil {
+			return domain.NewAction{}, err
+		}
+		if in.ReportID != nil {
+			if err := s.content.ResolveReport(ctx, adminID, *in.ReportID, kind, id, note); err != nil {
+				return domain.NewAction{}, err
+			}
+		}
+		return domain.NewAction{Kind: action, Reason: reason, ContentID: &id, ReportID: in.ReportID}, nil
+	})
+	if err != nil {
+		return domain.Action{}, err
+	}
+	s.send(ctx, removalEmail(target, kind, reason))
+	return act, nil
 }
 
 // Warn stores a warning and its notification (FR-15.5).
@@ -224,7 +272,10 @@ func (s *Service) act(ctx context.Context, adminID, userID string, reportID, not
 				return err
 			}
 		}
-		row.UserID, row.AdminID, row.Note, row.ReportID = userID, adminID, note, reportID
+		row.UserID, row.AdminID, row.Note = userID, adminID, note
+		if reportID != nil {
+			row.ReportID = reportID
+		}
 		id, err := s.store.AddAction(ctx, row)
 		if err != nil {
 			return err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/ARAFATH-SH/researchsphere/backend/internal/auth/domain"
@@ -30,7 +31,7 @@ func TestListUsers(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e.store.listed = nil
-			got, err := e.svc.ListUsers(context.Background(), tt.page, tt.pageSize)
+			got, err := e.svc.ListUsers(context.Background(), domain.UserFilter{}, tt.page, tt.pageSize)
 			if err != nil {
 				t.Fatalf("ListUsers() error = %v", err)
 			}
@@ -72,7 +73,7 @@ func TestListUsersRefusesBadPages(t *testing.T) {
 		{"offset too large", math.MaxInt32, 50},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := e.svc.ListUsers(context.Background(), tt.page, tt.pageSize); !errors.Is(err, domain.ErrInvalidPage) {
+			if _, err := e.svc.ListUsers(context.Background(), domain.UserFilter{}, tt.page, tt.pageSize); !errors.Is(err, domain.ErrInvalidPage) {
 				t.Errorf("ListUsers(%d, %d) error = %v, want ErrInvalidPage", tt.page, tt.pageSize, err)
 			}
 			if len(e.store.listed) != 0 {
@@ -86,7 +87,7 @@ func TestListUsersStoreFails(t *testing.T) {
 	e := newEnv()
 	boom := errors.New("database down")
 	e.store.failFind = boom
-	if _, err := e.svc.ListUsers(context.Background(), 1, 20); !errors.Is(err, boom) {
+	if _, err := e.svc.ListUsers(context.Background(), domain.UserFilter{}, 1, 20); !errors.Is(err, boom) {
 		t.Errorf("error = %v, want %v", err, boom)
 	}
 }
@@ -102,5 +103,24 @@ func TestCurrentUserHasRole(t *testing.T) {
 	}
 	if u.Role != domain.RoleAdmin {
 		t.Errorf("Role = %q, want admin", u.Role)
+	}
+}
+
+// FR-15.3: the search text is trimmed and passed on with the status; a text over 100
+// characters or an unknown status is refused.
+func TestListUsersFilter(t *testing.T) {
+	e := newEnv()
+	if _, err := e.svc.ListUsers(context.Background(), domain.UserFilter{Q: "  ada ", Status: domain.UserStatusSuspended}, 1, 20); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.store.filters) != 1 || e.store.filters[0] != (domain.UserFilter{Q: "ada", Status: "suspended"}) {
+		t.Errorf("store got %+v", e.store.filters)
+	}
+	long := strings.Repeat("a", MaxUserQuery+1)
+	if _, err := e.svc.ListUsers(context.Background(), domain.UserFilter{Q: long}, 1, 20); !errors.Is(err, domain.ErrInvalidUserQuery) {
+		t.Errorf("long text: %v", err)
+	}
+	if _, err := e.svc.ListUsers(context.Background(), domain.UserFilter{Status: "banned"}, 1, 20); !errors.Is(err, domain.ErrInvalidUserStatus) {
+		t.Errorf("unknown status: %v", err)
 	}
 }

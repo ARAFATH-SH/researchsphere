@@ -29,11 +29,30 @@ func (q *Queries) ClearExpiredSuspension(ctx context.Context, arg ClearExpiredSu
 }
 
 const countUsers = `-- name: CountUsers :one
-SELECT count(*) FROM users
+SELECT count(*)
+FROM users u
+JOIN profiles p ON p.user_id = u.id
+WHERE ($1::text = '' OR p.full_name ILIKE $2::text OR u.email ILIKE $2::text)
+  AND ($3::text = ''
+       OR ($3::text = 'active' AND u.email_verified_at IS NOT NULL
+           AND (u.suspended_at IS NULL OR u.suspended_until <= now()))
+       OR ($3::text = 'suspended' AND u.suspended_at IS NOT NULL
+           AND (u.suspended_until IS NULL OR u.suspended_until > now()))
+       OR ($3::text = 'unverified' AND u.email_verified_at IS NULL)
+       OR ($3::text = 'restricted' AND EXISTS (
+               SELECT 1 FROM account_restrictions r
+               WHERE r.user_id = u.id AND r.kind = 'messaging' AND r.lifted_at IS NULL AND r.ends_at > now())))
 `
 
-func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countUsers)
+type CountUsersParams struct {
+	Q       string
+	Pattern string
+	Status  string
+}
+
+// As ListUsers filters.
+func (q *Queries) CountUsers(ctx context.Context, arg CountUsersParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countUsers, arg.Q, arg.Pattern, arg.Status)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -539,11 +558,24 @@ const listUsers = `-- name: ListUsers :many
 SELECT u.id, u.email, u.role, u.email_verified_at, u.suspended_at, u.suspended_until, u.suspension_reason, u.created_at, p.full_name
 FROM users u
 JOIN profiles p ON p.user_id = u.id
+WHERE ($1::text = '' OR p.full_name ILIKE $2::text OR u.email ILIKE $2::text)
+  AND ($3::text = ''
+       OR ($3::text = 'active' AND u.email_verified_at IS NOT NULL
+           AND (u.suspended_at IS NULL OR u.suspended_until <= now()))
+       OR ($3::text = 'suspended' AND u.suspended_at IS NOT NULL
+           AND (u.suspended_until IS NULL OR u.suspended_until > now()))
+       OR ($3::text = 'unverified' AND u.email_verified_at IS NULL)
+       OR ($3::text = 'restricted' AND EXISTS (
+               SELECT 1 FROM account_restrictions r
+               WHERE r.user_id = u.id AND r.kind = 'messaging' AND r.lifted_at IS NULL AND r.ends_at > now())))
 ORDER BY u.created_at DESC, u.id DESC
-LIMIT $2 OFFSET $1
+LIMIT $5 OFFSET $4
 `
 
 type ListUsersParams struct {
+	Q          string
+	Pattern    string
+	Status     string
 	PageOffset int32
 	PageLimit  int32
 }
@@ -561,9 +593,17 @@ type ListUsersRow struct {
 }
 
 // Administration (FR-15.3).
-// One page of users, newest first; the id breaks ties so pages never overlap.
+// One page of users, newest first; the id breaks ties so pages never overlap. q, when not
+// empty, matches the name or email address through pattern (ILIKE, \ % _ escaped); status
+// keeps the users in that state now (FR-15.3).
 func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]ListUsersRow, error) {
-	rows, err := q.db.Query(ctx, listUsers, arg.PageOffset, arg.PageLimit)
+	rows, err := q.db.Query(ctx, listUsers,
+		arg.Q,
+		arg.Pattern,
+		arg.Status,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

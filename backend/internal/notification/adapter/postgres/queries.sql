@@ -27,6 +27,40 @@ ON CONFLICT (user_id, actor_id, type, entity_id)
     DO UPDATE SET created_at = clock_timestamp(), read_at = NULL
 RETURNING id;
 
+-- name: PutPostLikeNotification :one
+-- notifications_post_like_uq allows one post_like per recipient and post (FR-9.7): a new like
+-- names its liker as the actor and makes it new and unread again; the list counts the others.
+INSERT INTO notifications (user_id, actor_id, type, entity_id)
+VALUES (@user_id, @actor_id, 'post_like', @entity_id)
+ON CONFLICT (user_id, type, entity_id) WHERE type = 'post_like'
+    DO UPDATE SET actor_id = EXCLUDED.actor_id, created_at = clock_timestamp(), read_at = NULL
+RETURNING id;
+
+-- name: PutPostCommentNotification :one
+-- notifications_post_comment_uq allows one post_comment per recipient, commenter and post
+-- (FR-9.3): a new comment makes it new and unread again.
+INSERT INTO notifications (user_id, actor_id, type, entity_id)
+VALUES (@user_id, @actor_id, 'post_comment', @entity_id)
+ON CONFLICT (user_id, actor_id, type, entity_id) WHERE type = 'post_comment'
+    DO UPDATE SET created_at = clock_timestamp(), read_at = NULL
+RETURNING id;
+
+-- name: HandOverPostLikeNotification :execrows
+-- After liker_id took back a like: the notification that names them names the latest other
+-- liker instead (the recipient's own like does not count). Its time and read state stay.
+UPDATE notifications n
+SET actor_id = (SELECT l.user_id FROM post_likes l
+                WHERE l.post_id = n.entity_id AND l.user_id <> n.user_id
+                ORDER BY l.created_at DESC, l.user_id DESC LIMIT 1)
+WHERE n.type = 'post_like' AND n.entity_id = @entity_id AND n.user_id = @user_id AND n.actor_id = @liker_id
+  AND EXISTS (SELECT 1 FROM post_likes l WHERE l.post_id = n.entity_id AND l.user_id <> n.user_id);
+
+-- name: DeleteLonelyPostLikeNotification :execrows
+-- The post_like notification goes once nobody but the recipient likes the post.
+DELETE FROM notifications n
+WHERE n.type = 'post_like' AND n.entity_id = @entity_id AND n.user_id = @user_id
+  AND NOT EXISTS (SELECT 1 FROM post_likes l WHERE l.post_id = n.entity_id AND l.user_id <> n.user_id);
+
 -- name: DeleteNotificationsFrom :many
 DELETE FROM notifications WHERE type = @type AND entity_id = @entity_id AND actor_id = @actor_id
 RETURNING user_id;
@@ -46,10 +80,16 @@ WHERE (user_id = @a AND actor_id = @b) OR (user_id = @b AND actor_id = @a);
 -- name: ListNotifications :many
 -- Newest first, then by id, after the cursor when has_cursor; notifications_user_idx
 -- serves the order. request_pending is the state of the connection request a received
--- notification is about.
+-- notification is about; others_count, for post_like, how many others like the post now.
 SELECT n.id, n.actor_id, n.type, n.entity_id, n.created_at, n.read_at,
        COALESCE(p.full_name, '')::text AS full_name, p.photo_file_id,
-       COALESCE(c.status = 'pending', false)::boolean AS request_pending
+       COALESCE(c.status = 'pending', false)::boolean AS request_pending,
+       (CASE WHEN n.type = 'post_like' THEN
+            (SELECT count(*) FROM post_likes l JOIN users lu ON lu.id = l.user_id
+             WHERE l.post_id = n.entity_id AND l.user_id <> n.actor_id AND l.user_id <> n.user_id
+               AND lu.email_verified_at IS NOT NULL
+               AND (lu.suspended_at IS NULL OR lu.suspended_until <= now()))
+        ELSE 0 END)::int AS others_count
 FROM notifications n
 LEFT JOIN users a ON a.id = n.actor_id
 LEFT JOIN profiles p ON p.user_id = a.id
@@ -64,7 +104,13 @@ LIMIT @lim;
 -- One row of ListNotifications.
 SELECT n.id, n.actor_id, n.type, n.entity_id, n.created_at, n.read_at,
        COALESCE(p.full_name, '')::text AS full_name, p.photo_file_id,
-       COALESCE(c.status = 'pending', false)::boolean AS request_pending
+       COALESCE(c.status = 'pending', false)::boolean AS request_pending,
+       (CASE WHEN n.type = 'post_like' THEN
+            (SELECT count(*) FROM post_likes l JOIN users lu ON lu.id = l.user_id
+             WHERE l.post_id = n.entity_id AND l.user_id <> n.actor_id AND l.user_id <> n.user_id
+               AND lu.email_verified_at IS NOT NULL
+               AND (lu.suspended_at IS NULL OR lu.suspended_until <= now()))
+        ELSE 0 END)::int AS others_count
 FROM notifications n
 LEFT JOIN users a ON a.id = n.actor_id
 LEFT JOIN profiles p ON p.user_id = a.id

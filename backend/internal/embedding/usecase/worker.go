@@ -273,6 +273,15 @@ func (w *Worker) sourceTexts(ctx context.Context, job domain.Job) ([]part, error
 			return nil, err
 		}
 		return []part{{job.OwnerType, VenueText(src)}}, nil
+	case domain.OwnerPost:
+		body, err := w.store.PostBody(ctx, job.OwnerID)
+		if errors.Is(err, domain.ErrNotFound) {
+			return []part{{owner: job.OwnerType}}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return []part{{job.OwnerType, PostText(body)}}, nil
 	default:
 		return nil, fmt.Errorf("unknown owner type %q", job.OwnerType)
 	}

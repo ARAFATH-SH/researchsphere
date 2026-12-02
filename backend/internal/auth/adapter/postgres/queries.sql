@@ -148,15 +148,40 @@ DELETE FROM users WHERE id = @id;
 -- Administration (FR-15.3).
 
 -- name: ListUsers :many
--- One page of users, newest first; the id breaks ties so pages never overlap.
+-- One page of users, newest first; the id breaks ties so pages never overlap. q, when not
+-- empty, matches the name or email address through pattern (ILIKE, \ % _ escaped); status
+-- keeps the users in that state now (FR-15.3).
 SELECT u.id, u.email, u.role, u.email_verified_at, u.suspended_at, u.suspended_until, u.suspension_reason, u.created_at, p.full_name
 FROM users u
 JOIN profiles p ON p.user_id = u.id
+WHERE (@q::text = '' OR p.full_name ILIKE @pattern::text OR u.email ILIKE @pattern::text)
+  AND (@status::text = ''
+       OR (@status::text = 'active' AND u.email_verified_at IS NOT NULL
+           AND (u.suspended_at IS NULL OR u.suspended_until <= now()))
+       OR (@status::text = 'suspended' AND u.suspended_at IS NOT NULL
+           AND (u.suspended_until IS NULL OR u.suspended_until > now()))
+       OR (@status::text = 'unverified' AND u.email_verified_at IS NULL)
+       OR (@status::text = 'restricted' AND EXISTS (
+               SELECT 1 FROM account_restrictions r
+               WHERE r.user_id = u.id AND r.kind = 'messaging' AND r.lifted_at IS NULL AND r.ends_at > now())))
 ORDER BY u.created_at DESC, u.id DESC
 LIMIT @page_limit OFFSET @page_offset;
 
 -- name: CountUsers :one
-SELECT count(*) FROM users;
+-- As ListUsers filters.
+SELECT count(*)
+FROM users u
+JOIN profiles p ON p.user_id = u.id
+WHERE (@q::text = '' OR p.full_name ILIKE @pattern::text OR u.email ILIKE @pattern::text)
+  AND (@status::text = ''
+       OR (@status::text = 'active' AND u.email_verified_at IS NOT NULL
+           AND (u.suspended_at IS NULL OR u.suspended_until <= now()))
+       OR (@status::text = 'suspended' AND u.suspended_at IS NOT NULL
+           AND (u.suspended_until IS NULL OR u.suspended_until > now()))
+       OR (@status::text = 'unverified' AND u.email_verified_at IS NULL)
+       OR (@status::text = 'restricted' AND EXISTS (
+               SELECT 1 FROM account_restrictions r
+               WHERE r.user_id = u.id AND r.kind = 'messaging' AND r.lifted_at IS NULL AND r.ends_at > now())));
 
 -- name: LockUser :one
 -- Moderation (FR-15.10): held until the action's transaction ends, so an action and a send that

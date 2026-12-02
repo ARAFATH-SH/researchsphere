@@ -60,6 +60,14 @@ const (
 	// most FIGURE_MAX_BYTES may be in any environment; the database refuses a larger figure.
 	DefaultFigureMaxBytes         = 50 << 20
 	DefaultProjectStorageMaxBytes = 500 << 20
+	// Post attachments (FR-8.7, docs/decisions.md 2026-12-03). MaxPostAttachmentCeiling is
+	// the most POST_IMAGE_MAX_BYTES and POST_FILE_MAX_BYTES may be: the database's limit.
+	DefaultPostImageMaxBytes       = 10 << 20
+	DefaultPostFileMaxBytes        = 20 << 20
+	DefaultPostUploadBytesPerDay   = 200 << 20
+	DefaultPostStoragePerUserBytes = 1 << 30
+	DefaultPostUploadsPerHour      = 30
+	MaxPostAttachmentCeiling       = 100 << 20
 	// Compile (slice 23, docs/compile.md): the largest PDF (the database allows 200 MiB),
 	// the most a compile reads, the largest ZIP archive, and how many compiles may wait.
 	DefaultCompileMaxPDFBytes   = 100 << 20
@@ -212,6 +220,13 @@ type Config struct {
 	// project's figures may take (FR-12.2; FIGURE_MAX_BYTES, PROJECT_STORAGE_MAX_BYTES).
 	FigureMaxBytes         int64
 	ProjectStorageMaxBytes int64
+	// Post attachments (FR-8.7): the largest image and file, the bytes a user may start
+	// uploading a day, the most a user's attachments may take and the uploads an hour.
+	PostImageMaxBytes       int64
+	PostFileMaxBytes        int64
+	PostUploadBytesPerDay   int64
+	PostStoragePerUserBytes int64
+	PostUploadsPerHour      int
 
 	// The internal AI service (AI-1). AIServiceToken is the shared secret it requires: never
 	// log it. Empty (development only) leaves the AI service off.
@@ -431,6 +446,10 @@ func Load(getenv func(string) string) (Config, error) {
 		{"CLAMAV_MAX_BYTES", DefaultClamAVMaxBytes, &cfg.ClamAVMaxBytes},
 		{"FIGURE_MAX_BYTES", DefaultFigureMaxBytes, &cfg.FigureMaxBytes},
 		{"PROJECT_STORAGE_MAX_BYTES", DefaultProjectStorageMaxBytes, &cfg.ProjectStorageMaxBytes},
+		{"POST_IMAGE_MAX_BYTES", DefaultPostImageMaxBytes, &cfg.PostImageMaxBytes},
+		{"POST_FILE_MAX_BYTES", DefaultPostFileMaxBytes, &cfg.PostFileMaxBytes},
+		{"POST_UPLOAD_BYTES_PER_DAY", DefaultPostUploadBytesPerDay, &cfg.PostUploadBytesPerDay},
+		{"POST_STORAGE_PER_USER_BYTES", DefaultPostStoragePerUserBytes, &cfg.PostStoragePerUserBytes},
 		{"COMPILE_MAX_PDF_BYTES", DefaultCompileMaxPDFBytes, &cfg.CompileMaxPDFBytes},
 		{"COMPILE_MAX_INPUT_BYTES", DefaultCompileMaxInputBytes, &cfg.CompileMaxInputBytes},
 		{"ARCHIVE_MAX_BYTES", DefaultArchiveMaxBytes, &cfg.ArchiveMaxBytes},
@@ -444,6 +463,7 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if sizesOK {
 		errs = append(errs, checkFigureLimits(cfg)...)
+		errs = append(errs, checkPostLimits(cfg)...)
 		if cfg.CompileMaxPDFBytes > MaxCompilePDFBytesCeiling {
 			errs = append(errs, fmt.Errorf("COMPILE_MAX_PDF_BYTES must be at most %d (200M), got %d", MaxCompilePDFBytesCeiling, cfg.CompileMaxPDFBytes))
 		}
@@ -572,6 +592,9 @@ func loadVenueSync(cfg *Config, getenv func(string) string) []error {
 	if cfg.VenueSyncMinInterval, err = parseDuration("VENUE_SYNC_MIN_INTERVAL", getenv("VENUE_SYNC_MIN_INTERVAL"), DefaultVenueSyncMinInterval); err != nil {
 		errs = append(errs, err)
 	}
+	if cfg.PostUploadsPerHour, err = parsePositive("POST_UPLOADS_PER_HOUR", getenv("POST_UPLOADS_PER_HOUR"), DefaultPostUploadsPerHour); err != nil {
+		errs = append(errs, err)
+	}
 	if cfg.VenueSyncOpenAlexWorks, err = parsePositive("VENUE_SYNC_OPENALEX_MIN_WORKS", getenv("VENUE_SYNC_OPENALEX_MIN_WORKS"), DefaultVenueSyncOpenAlexWorks); err != nil {
 		errs = append(errs, err)
 	}
@@ -621,6 +644,11 @@ func (c Config) LogValue() slog.Value {
 		slog.Int64("clamav_max_bytes", c.ClamAVMaxBytes),
 		slog.Int64("figure_max_bytes", c.FigureMaxBytes),
 		slog.Int64("project_storage_max_bytes", c.ProjectStorageMaxBytes),
+		slog.Int64("post_image_max_bytes", c.PostImageMaxBytes),
+		slog.Int64("post_file_max_bytes", c.PostFileMaxBytes),
+		slog.Int64("post_upload_bytes_per_day", c.PostUploadBytesPerDay),
+		slog.Int64("post_storage_per_user_bytes", c.PostStoragePerUserBytes),
+		slog.Int("post_uploads_per_hour", c.PostUploadsPerHour),
 		slog.String("ai_service_url", c.AIServiceURL),
 		slog.String("recs_score_model", c.RecsScoreModel),
 		slog.Bool("ai_service_configured", c.AIServiceToken != ""),
@@ -762,6 +790,27 @@ func checkFigureLimits(cfg Config) []error {
 	}
 	if cfg.FigureMaxBytes > cfg.ClamAVMaxBytes {
 		errs = append(errs, fmt.Errorf("FIGURE_MAX_BYTES (%d) must not be more than CLAMAV_MAX_BYTES (%d), or figures could not be scanned whole", cfg.FigureMaxBytes, cfg.ClamAVMaxBytes))
+	}
+	return errs
+}
+
+// checkPostLimits keeps the post attachment limits consistent (docs/decisions.md 2026-12-03):
+// each file at most 100 MiB (the database's ceiling), scanned whole, and within a day's
+// uploads and a user's storage.
+func checkPostLimits(cfg Config) []error {
+	var errs []error
+	for _, l := range []struct {
+		name string
+		v    int64
+	}{{"POST_IMAGE_MAX_BYTES", cfg.PostImageMaxBytes}, {"POST_FILE_MAX_BYTES", cfg.PostFileMaxBytes}} {
+		switch {
+		case l.v > MaxPostAttachmentCeiling:
+			errs = append(errs, fmt.Errorf("%s must be at most %d (100M), got %d", l.name, MaxPostAttachmentCeiling, l.v))
+		case l.v > cfg.ClamAVMaxBytes:
+			errs = append(errs, fmt.Errorf("%s (%d) must not be more than CLAMAV_MAX_BYTES (%d), or attachments could not be scanned whole", l.name, l.v, cfg.ClamAVMaxBytes))
+		case l.v > cfg.PostUploadBytesPerDay || l.v > cfg.PostStoragePerUserBytes:
+			errs = append(errs, fmt.Errorf("%s (%d) must not be more than POST_UPLOAD_BYTES_PER_DAY or POST_STORAGE_PER_USER_BYTES", l.name, l.v))
+		}
 	}
 	return errs
 }

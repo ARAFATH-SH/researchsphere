@@ -43,34 +43,42 @@ SET lifted_at = @now, lifted_by = @admin_id
 WHERE id = @id AND lifted_at IS NULL AND ends_at > @now;
 
 -- name: InsertAction :one
-INSERT INTO moderation_actions (user_id, admin_id, action, reason, note, report_id, warning_id, restriction_id, ends_at)
+INSERT INTO moderation_actions (user_id, admin_id, action, reason, note, report_id, warning_id, restriction_id, ends_at, content_id)
 VALUES (@user_id, @admin_id, @action, @reason, sqlc.narg('note'), sqlc.narg('report_id'),
-        sqlc.narg('warning_id'), sqlc.narg('restriction_id'), sqlc.narg('ends_at'))
+        sqlc.narg('warning_id'), sqlc.narg('restriction_id'), sqlc.narg('ends_at'), sqlc.narg('content_id'))
 RETURNING id;
 
 -- name: FindAction :one
+-- A removal's report is a post report (FR-15.2); any other action's is a message report.
 SELECT a.id, a.user_id, a.admin_id, a.action, a.reason, a.note, a.report_id, a.warning_id,
-       a.restriction_id, a.ends_at, a.created_at, ap.full_name AS admin_name, w.acknowledged_at,
+       a.restriction_id, a.ends_at, a.content_id, a.created_at, ap.full_name AS admin_name, w.acknowledged_at,
        r.lifted_at, mr.id AS linked_report_id, mr.reason AS report_reason,
-       mr.outcome AS report_outcome, mr.created_at AS report_created_at
+       mr.outcome AS report_outcome, mr.created_at AS report_created_at,
+       pr.id AS post_report_id, pr.reason AS post_report_reason,
+       pr.outcome AS post_report_outcome, pr.created_at AS post_report_created_at
 FROM moderation_actions a
 LEFT JOIN profiles ap ON ap.user_id = a.admin_id
 LEFT JOIN account_warnings w ON w.id = a.warning_id
 LEFT JOIN account_restrictions r ON r.id = a.restriction_id
-LEFT JOIN message_reports mr ON mr.id = a.report_id
+LEFT JOIN message_reports mr ON mr.id = a.report_id AND a.action NOT IN ('post_removed', 'comment_removed')
+LEFT JOIN post_reports pr ON pr.id = a.report_id AND a.action IN ('post_removed', 'comment_removed')
 WHERE a.id = @id;
 
 -- name: ListActions :many
 -- moderation_actions_user_idx serves the order; the id breaks ties so pages never overlap.
+-- A removal's report is a post report (FR-15.2); any other action's is a message report.
 SELECT a.id, a.user_id, a.admin_id, a.action, a.reason, a.note, a.report_id, a.warning_id,
-       a.restriction_id, a.ends_at, a.created_at, ap.full_name AS admin_name, w.acknowledged_at,
+       a.restriction_id, a.ends_at, a.content_id, a.created_at, ap.full_name AS admin_name, w.acknowledged_at,
        r.lifted_at, mr.id AS linked_report_id, mr.reason AS report_reason,
-       mr.outcome AS report_outcome, mr.created_at AS report_created_at
+       mr.outcome AS report_outcome, mr.created_at AS report_created_at,
+       pr.id AS post_report_id, pr.reason AS post_report_reason,
+       pr.outcome AS post_report_outcome, pr.created_at AS post_report_created_at
 FROM moderation_actions a
 LEFT JOIN profiles ap ON ap.user_id = a.admin_id
 LEFT JOIN account_warnings w ON w.id = a.warning_id
 LEFT JOIN account_restrictions r ON r.id = a.restriction_id
-LEFT JOIN message_reports mr ON mr.id = a.report_id
+LEFT JOIN message_reports mr ON mr.id = a.report_id AND a.action NOT IN ('post_removed', 'comment_removed')
+LEFT JOIN post_reports pr ON pr.id = a.report_id AND a.action IN ('post_removed', 'comment_removed')
 WHERE a.user_id = @user_id
 ORDER BY a.created_at DESC, a.id DESC
 LIMIT @lim OFFSET @off;

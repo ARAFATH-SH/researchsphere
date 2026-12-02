@@ -174,6 +174,16 @@ linters:
             - $gostd
             - go.yaml.in/yaml/v3
             - github.com/ARAFATH-SH/researchsphere/backend/internal/event/domain
+        # The link preview reader fetches only through the safe client and parses only HTML
+        # (FR-8.8): no database, Redis or generated API code.
+        adapter-linkpreview:
+          files: ["**/internal/social/adapter/linkpreview/**"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - golang.org/x/net/html
+            - github.com/ARAFATH-SH/researchsphere/backend/internal/platform/safehttp
+            - github.com/ARAFATH-SH/researchsphere/backend/internal/social/domain
         # The email domain checker sees only DNS, its embedded list and the auth domain
         # (FR-17.2).
         adapter-emaildomain:

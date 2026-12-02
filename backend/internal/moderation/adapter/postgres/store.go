@@ -178,7 +178,7 @@ func (s *Store) AddAction(ctx context.Context, a domain.NewAction) (string, erro
 	id, err := s.q(ctx).InsertAction(ctx, sqlcgen.InsertActionParams{
 		UserID: user, AdminID: admin, Action: string(a.Kind), Reason: a.Reason,
 		Note: note, ReportID: optionalUUID(a.ReportID), WarningID: optionalUUID(a.WarningID),
-		RestrictionID: optionalUUID(a.RestrictionID), EndsAt: ends,
+		RestrictionID: optionalUUID(a.RestrictionID), EndsAt: ends, ContentID: optionalUUID(a.ContentID),
 	})
 	if err != nil {
 		return "", fmt.Errorf("add action: %w", err)
@@ -271,6 +271,7 @@ func action(r sqlcgen.ListActionsRow) domain.Action {
 		ID: r.ID.String(), UserID: r.UserID.String(), AdminID: uuidPtr(r.AdminID),
 		Kind: domain.ActionKind(r.Action), Reason: r.Reason, ReportID: uuidPtr(r.ReportID),
 		WarningID: uuidPtr(r.WarningID), RestrictionID: uuidPtr(r.RestrictionID), EndsAt: timePtr(r.EndsAt),
+		ContentID:      uuidPtr(r.ContentID),
 		AcknowledgedAt: timePtr(r.AcknowledgedAt), LiftedAt: timePtr(r.LiftedAt), CreatedAt: r.CreatedAt.Time,
 	}
 	if r.Note.Valid {
@@ -282,6 +283,11 @@ func action(r sqlcgen.ListActionsRow) domain.Action {
 	if r.LinkedReportID.Valid {
 		a.Report = &domain.LinkedReport{
 			ID: r.LinkedReportID.String(), Reason: r.ReportReason.String, Outcome: r.ReportOutcome.String, CreatedAt: r.ReportCreatedAt.Time,
+		}
+	}
+	if r.PostReportID.Valid {
+		a.Report = &domain.LinkedReport{
+			ID: r.PostReportID.String(), Reason: r.PostReportReason.String, Outcome: r.PostReportOutcome.String, CreatedAt: r.PostReportCreatedAt.Time,
 		}
 	}
 	return a

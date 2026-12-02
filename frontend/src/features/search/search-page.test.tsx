@@ -137,12 +137,12 @@ describe("SearchPage", () => {
     expect(mockSearchPeople).toHaveBeenCalledTimes(1);
   });
 
-  it("has the People and Projects tabs, People selected", async () => {
+  it("has the People, Projects and Posts tabs, People selected", async () => {
     renderAt("q=ada");
     await screen.findByRole("link", { name: "Ada Rahman" });
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["People", "Projects"]);
-    expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["true", "false"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["People", "Projects", "Posts"]);
+    expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
   });
 
   it("says which name the results are for when the search was fuzzy", async () => {

@@ -45,7 +45,8 @@ type Service interface {
 
 // Handler implements the connection operations of gen.StrictServerInterface.
 type Handler struct {
-	svc Service
+	svc  Service
+	feed FeedService
 }
 
 // NewHandler returns a Handler that uses svc.

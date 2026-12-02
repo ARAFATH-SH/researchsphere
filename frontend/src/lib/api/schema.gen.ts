@@ -527,6 +527,149 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/post-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List reports of posts and comments for an administrator (FR-15.2)
+         * @description Needs the access cookie and the platform action "Remove any post or comment" (SRS
+         *     2.3). 20 per page, newest first. A report names a post, or a comment with its post
+         *     (`commentId`). A report is deleted with its post or comment only when the author's
+         *     account is deleted; a removed or deleted item keeps its reports.
+         */
+        get: operations["listPostReports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/post-reports/{reportId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a report and the reported post or comment as it is now (FR-15.2)
+         * @description Needs the access cookie and the platform action "Remove any post or comment" (SRS
+         *     2.3). The item is shown with its text whatever its state, deleted or removed
+         *     included, so the administrator can decide. This is the only way an administrator
+         *     reads a post they could not otherwise see.
+         */
+        get: operations["getPostReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/post-reports/{reportId}/attachments/{attachmentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download an attachment of a reported post (FR-8.7, FR-15.2)
+         * @description Needs the access cookie and the platform action "Remove any post or comment"
+         *     (SRS 2.3). Only an attachment of the report's post, as `getPostReport` lists it, also
+         *     when the post was removed (an author's delete deletes the files). Every download
+         *     writes one audit row (administrator, report, file, time). The scan answers and the
+         *     redirect are those of `getPostAttachment`.
+         */
+        get: operations["getReportedPostAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/post-reports/{reportId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close a post report with an outcome (FR-15.2)
+         * @description Needs the access cookie and the platform action "Remove any post or comment" (SRS
+         *     2.3). A report is resolved once; it stays readable afterwards. Resolving changes
+         *     nothing else. To remove the item, use the removal operations with `reportId`, which
+         *     resolve the report as `action_taken` in the same transaction.
+         */
+        post: operations["resolvePostReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/posts/{postId}/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a post with a recorded reason (FR-15.2)
+         * @description Needs the access cookie and the platform action "Remove any post or comment" (SRS
+         *     2.3). In one transaction: marks the post removed with the reason and the
+         *     administrator, records a `post_removed` moderation action (FR-15.8), resolves the
+         *     report as `action_taken` if one is given, and notifies the author (a system
+         *     notification whose subject is the action, carrying the reason). After the commit the
+         *     author is emailed the reason, never the note and never the post's text. From then on
+         *     no user sees the post: not in the feed, on a profile, alone, in search, nor its
+         *     comments and likes. The row stays for the audit trail. There is no undo and no
+         *     administrator edit. An administrator's post cannot be removed (FR-15.10).
+         */
+        post: operations["removePost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/comments/{commentId}/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a comment with a recorded reason (FR-15.2)
+         * @description As removing a post, for one comment: a `comment_removed` action, and the comment
+         *     leaves its post's list and count for everyone. The report, if given, must be about
+         *     this comment.
+         */
+        post: operations["removeComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/venues": {
         parameters: {
             query?: never;
@@ -3340,6 +3483,411 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/posts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish a text post, optionally linked to one of the author's own works (FR-8.1)
+         * @description Needs the access cookie and the platform action "Edit own profile, connect, post,
+         *     like, comment" (SRS 2.3). The body is plain text (NFR-8.2): it is trimmed, must be 1
+         *     to 5,000 characters and hold no control character other than a line break or a tab;
+         *     it is stored as written and never as HTML. `link` names one publication the author
+         *     has confirmed on their profile, or one project the author is a member of; anything
+         *     else gets 400 `bad_request` with `field: link.id`. If the author later unlinks the
+         *     publication or leaves the project, or it is deleted, the post stays and loses the
+         *     link. Each user may publish 20 posts a day. Checks run in this order: suspended
+         *     (403), body and link (400), rate limit (429).
+         *
+         *     `attachmentIds` (FR-8.7) are attachments from `completePostAttachmentUpload`, in the
+         *     order to show: at most 4 images or exactly 1 file, never both, each the caller's,
+         *     not attached and not expired, and not infected or failed; else 400
+         *     `invalid_attachment` with `field: attachmentIds`. With attachments the body may be
+         *     empty. The first `http://` or `https://` address in the body (FR-8.8) gets a preview
+         *     card, fetched by the server after the post is saved; the post shows it once fetched.
+         */
+        post: operations["createPost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/attachments/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a post attachment upload straight to storage (FR-8.7)
+         * @description Needs the access cookie and the platform action "Edit own profile, connect, post,
+         *     like, comment" (SRS 2.3). The first of two steps, as `startFigureUpload`
+         *     (docs/decisions.md, 2026-12-03): the file never passes through the API. The answer is
+         *     a presigned POST: the browser sends `fields`, then the file as the last part named
+         *     `file`, to `url` before `expiresAt` (15 minutes); storage accepts exactly `size`
+         *     bytes. Then the browser calls `completePostAttachmentUpload`, within 1 hour.
+         *
+         *     Checks, in this order: standing (403 `account_suspended`); the body (400 `bad_request`
+         *     with `field`: `kind`, `name` empty or over 200 characters, `size` under 1); the upload
+         *     limit (429 `rate_limited`: `POST_UPLOADS_PER_HOUR`, 30 by default, counted when
+         *     confirmed, and `POST_UPLOAD_BYTES_PER_DAY`, 200 MB by default); the size (413
+         *     `file_too_large` with `limitBytes`: `POST_IMAGE_MAX_BYTES`, 10 MB, for an image and
+         *     `POST_FILE_MAX_BYTES`, 20 MB, for a file); the caller's storage (413
+         *     `storage_limit_reached` with `usedBytes` and `limitBytes`: the caller's post
+         *     attachments, their display copies, the uploads of the last 15 minutes and this one
+         *     would pass `POST_STORAGE_PER_USER_BYTES`, 1 GB by default).
+         */
+        post: operations["startPostAttachmentUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/attachments/uploads/{uploadId}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a post attachment the browser sent to storage (FR-8.7)
+         * @description Needs the access cookie and the platform action "Edit own profile, connect, post,
+         *     like, comment" (SRS 2.3). Only the user who started the upload may complete it, within
+         *     1 hour; anyone else and an unknown, expired or completed upload get 404 `not_found`.
+         *     409 `upload_incomplete`: storage has no file for this upload yet.
+         *
+         *     The type is **read from the content only** (415 `unsupported_type`): an image is a
+         *     JPEG, PNG or still WebP; a file is a PDF or an Office Open XML document (DOCX, PPTX,
+         *     XLSX), never macro-enabled, a template or a slide show, and never an old binary Office
+         *     file. It must be of the kind the upload named (400 `type_mismatch`). An image whose
+         *     structure cannot be read, or over 8,000 pixels a side, gets 400 `invalid_image`.
+         *     **An image is not encoded again**: its metadata is removed losslessly as a figure's
+         *     is, except that a JPEG or WebP keeps a minimal EXIF holding only its Orientation, so
+         *     a photo taken sideways still shows upright (GPS, camera, times and all else go). An
+         *     image also gets a display copy at most 1,600 pixels on its longest side, turned
+         *     upright. Then the size and the storage again (413 as `startPostAttachmentUpload`).
+         *
+         *     The answer is the attachment, `pending` until the malware scan finishes; it is
+         *     attached by `createPost` or `updatePost` within 24 hours, else deleted.
+         */
+        post: operations["completePostAttachmentUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{postId}/attachments/{attachmentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a post's attachment or an image's display copy (FR-8.7)
+         * @description Needs the access cookie and the platform action "View profiles, search, feed, events
+         *     and recommendations" (SRS 2.3). Exactly the post's visibility (`getPost`): anyone
+         *     who may not see the post, and an attachment not on it, get 404 `not_found`; so does
+         *     anyone but the author for an attachment that is not `clean`, as `Post.attachments`
+         *     leaves it out for them. Then, for the author, the scan decides as for
+         *     `getAttachment`: 409 `scan_pending` or `scan_failed`, 410 `file_removed`. A clean file redirects to a presigned URL valid for 5 minutes whose
+         *     answer has `Content-Disposition: attachment` and the stored type, so an Office file or
+         *     PDF is never shown inline (an `<img>` still shows an image). `variant=display` gives an
+         *     image's display copy (404 for a file).
+         */
+        get: operations["getPostAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{postId}/attachments/{attachmentId}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A post's PDF attachment for the in-app viewer (FR-8.7)
+         * @description As `getPostAttachment`, for a PDF only (404 for anything else). The API streams the
+         *     file itself, with the headers of `downloadProjectPdf` (docs/decisions.md, 2026-11-23):
+         *     `Content-Type: application/pdf`, `Content-Disposition: inline`,
+         *     `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src
+         *     'none'; ...`, `Cross-Origin-Resource-Policy: same-origin` and
+         *     `Cache-Control: private, no-store`. The client renders it with pdf.js with scripting
+         *     off, as the workspace viewer does.
+         */
+        get: operations["viewPostAttachmentPdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{postId}/link-preview/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The image of a post's link preview card (FR-8.8)
+         * @description Needs the access cookie and the platform action "View profiles, search, feed, events
+         *     and recommendations" (SRS 2.3). Exactly the post's visibility; 404 `not_found` also
+         *     when the post's card has no image. The image was fetched by the server, encoded again
+         *     and stored by us; it is never loaded from the linked site. Redirects to a presigned
+         *     URL valid for 5 minutes, as `getPostAttachment`.
+         */
+        get: operations["getLinkPreviewImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{postId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one post (FR-8.2)
+         * @description Needs the access cookie and the platform action "View profiles, search, feed, events
+         *     and recommendations" (SRS 2.3). A post is seen by its author and the author's
+         *     connections, as in the feed: never when either has blocked the other, when the author
+         *     deleted it or an administrator removed it, or when the author's account is suspended
+         *     or not verified. Anyone else gets 404 `not_found`, which does not say why.
+         */
+        get: operations["getPost"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete one's own post (FR-8.5)
+         * @description Needs the access cookie and the platform action "Edit own profile, connect, post,
+         *     like, comment" (SRS 2.3). Only the author may delete; anyone else gets 404
+         *     `not_found`. The post, its comments and likes disappear for everyone at once, and its
+         *     like and comment notifications go. The row is kept (a soft delete), so a report of it
+         *     can still be read; it is erased with the account (FR-2.8). Deleting a post already
+         *     deleted answers 404.
+         */
+        delete: operations["deletePost"];
+        options?: never;
+        head?: never;
+        /**
+         * Edit one's own post (FR-8.5)
+         * @description Needs the access cookie and the platform action "Edit own profile, connect, post,
+         *     like, comment" (SRS 2.3). Only the author may edit; for anyone else, and for a
+         *     deleted or removed post, the answer is 404 `not_found`. A missing field keeps its
+         *     value; `link: null` removes the link. The rules of creating apply. The post is marked
+         *     `edited` and keeps its place in the feed. Each user may edit 50 times a day.
+         */
+        patch: operations["updatePost"];
+        trace?: never;
+    };
+    "/feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's feed, newest first (FR-8.2)
+         * @description Needs the access cookie and the platform action "View profiles, search, feed, events
+         *     and recommendations" (SRS 2.3). Posts by the caller and the caller's connections,
+         *     newest first, 20 a page. Ordering is by time only, never by likes or any other
+         *     popularity signal. Paging is by cursor, so a post published while the user reads
+         *     does not move the later pages. Left out: deleted and removed posts, posts by a user
+         *     either side has blocked, and posts by an account that is suspended or not verified.
+         */
+        get: operations["getFeed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{userId}/posts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A user's posts, newest first, for their profile (FR-8.6)
+         * @description Needs the access cookie and the platform action "View profiles, search, feed, events
+         *     and recommendations" (SRS 2.3). The same visibility as the feed: the user themself
+         *     and their connections see the posts; anyone else gets an empty list, as do users
+         *     in a block either way, and a suspended or unverified author has none. 20 a page, by
+         *     cursor.
+         */
+        get: operations["listUserPosts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{postId}/like": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Like a post (FR-8.3)
+         * @description Needs the access cookie and the platform action "Edit own profile, connect, post,
+         *     like, comment" (SRS 2.3). The caller must be able to see the post (else 404). Liking
+         *     twice is the same as once. The author, unless it is the caller, has one notification
+         *     per post naming the latest liker (FR-9.7); the list says how many others liked it.
+         */
+        put: operations["likePost"];
+        post?: never;
+        /**
+         * Take back a like (FR-8.3)
+         * @description As liking; removing a like that is not there changes nothing. When no like is left,
+         *     the author's like notification goes.
+         */
+        delete: operations["unlikePost"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{postId}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A post's comments, oldest first (FR-8.4)
+         * @description Needs the access cookie and the platform action "View profiles, search, feed, events
+         *     and recommendations" (SRS 2.3). The caller must be able to see the post (else 404).
+         *     50 a page, by cursor. Left out: deleted and removed comments, comments by an account
+         *     that is suspended or not verified, and comments by a user either side has blocked;
+         *     the post's `commentCount` leaves out the same.
+         */
+        get: operations["listPostComments"];
+        put?: never;
+        /**
+         * Comment on a post (FR-8.4)
+         * @description Needs the access cookie and the platform action "Edit own profile, connect, post,
+         *     like, comment" (SRS 2.3). The caller must be able to see the post (else 404). Plain
+         *     text, 1 to 2,000 characters after trimming, with the same character rules as a post.
+         *     The post's author, unless it is the caller, is notified (FR-9.3); a later comment by
+         *     the same user on the same post replaces that notification. Each user may comment 100
+         *     times a day.
+         */
+        post: operations["createComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{postId}/comments/{commentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a comment (FR-8.4)
+         * @description Needs the access cookie and the platform action "Edit own profile, connect, post,
+         *     like, comment" (SRS 2.3). The comment's author may delete it, and so may the post's
+         *     author. Anyone else, and a comment already deleted or removed, gets 404 `not_found`.
+         */
+        delete: operations["deleteComment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{postId}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a post to the administrators (FR-15.2)
+         * @description Needs the access cookie and the platform action "Edit own profile, connect, post,
+         *     like, comment" (SRS 2.3). Checks run in this order: the caller must be able to see
+         *     the post (else 404), the caller's account must not be suspended (403), `reason` and
+         *     `details` (`bad_request`, with `field`), the caller must not be the author (400
+         *     `cannot_report_own_content`), one open report per reporter and post (409
+         *     `already_reported`), and 20 reports a day (429). Reasons and limits as for a project
+         *     (FR-15.11).
+         */
+        post: operations["reportPost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{postId}/comments/{commentId}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a comment to the administrators (FR-15.2)
+         * @description As reporting a post, for one visible comment of a post the caller can see; one open
+         *     report per reporter and comment.
+         */
+        post: operations["reportComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/search/projects": {
         parameters: {
             query?: never;
@@ -3440,6 +3988,39 @@ export interface paths {
          *     (AI-5.4), so the client can say so.
          */
         get: operations["searchPeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search/posts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search the posts the caller may see (AI-5.3)
+         * @description Needs the access cookie and the platform action "View profiles, search, feed,
+         *     events and recommendations" (SRS 2.3). Only posts the caller may see are found: the
+         *     caller's own and their connections', with the feed's rules (no deleted or removed
+         *     post, no block either way, no suspended or unverified author).
+         *
+         *     `mode=keyword` finds posts whose text contains `q`, ignoring letter case, newest
+         *     first; `mode` in the answer is `keyword`. `mode=auto` (the default) also searches by
+         *     meaning, as researcher and project search do (AI-5.1, AI-5.2): the 50 best keyword
+         *     results and the 50 visible posts closest in meaning are merged by reciprocal rank
+         *     fusion (k = 60), `mode` is `hybrid`, and a result found only by meaning has
+         *     `matchedOn: meaning`. `total` is then the size of the merged list, cut at 100. When
+         *     the AI service does not answer in time or fails, the keyword search runs and `mode`
+         *     is `keyword_fallback` (AI-5.4). Ranking never uses likes or any popularity signal.
+         *     A user may search posts 60 times a minute, in either mode.
+         */
+        get: operations["searchPosts"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4727,7 +5308,7 @@ export interface components {
              * @description What the embeddings belong to. A later slice adds post.
              * @enum {string}
              */
-            ownerType: "profile" | "project" | "venue";
+            ownerType: "profile" | "project" | "venue" | "post";
             /** @description Stored embeddings. */
             total: number;
             /** @description Of them, those the current model made; 0 when the model is unknown. */
@@ -5000,8 +5581,12 @@ export interface components {
          *     `field`, already resolved 409 `report_already_resolved`; each undoes the action.
          */
         ModerationReportId: string;
-        /** @enum {string} */
-        ModerationActionKind: "warning" | "restriction" | "restriction_lifted" | "suspension" | "restoration";
+        /**
+         * @description `post_removed` and `comment_removed` are an administrator's removal of a post or a
+         *     comment (FR-15.2); `contentId` names it.
+         * @enum {string}
+         */
+        ModerationActionKind: "warning" | "restriction" | "restriction_lifted" | "suspension" | "restoration" | "post_removed" | "comment_removed";
         /** @description The report the action resolved. Null when none, or when it has since been deleted. */
         ModerationLinkedReport: {
             /** Format: uuid */
@@ -5034,6 +5619,11 @@ export interface components {
             warningId: string | null;
             /** Format: uuid */
             restrictionId: string | null;
+            /**
+             * Format: uuid
+             * @description The removed post or comment, for `post_removed` and `comment_removed`.
+             */
+            contentId: string | null;
             /**
              * Format: date-time
              * @description When a restriction or a temporary suspension ends. Null when permanent.
@@ -5091,10 +5681,17 @@ export interface components {
          *     actor answered the caller's invitation. `project_member_role_changed`: the actor, the
          *     owner, changed the caller's role. `project_member_removed`: the actor, the owner,
          *     removed the caller. `project_ownership_transferred`: the actor made the caller the
-         *     owner. Later slices add the comment and like types.
+         *     owner. The feed types (FR-9.3, FR-9.7, FR-15.2) link to the post:
+         *     `post_comment`: the actor commented on the caller's post; one per commenter and post,
+         *     replaced by their next comment. `post_like`: the actor, the latest to like the
+         *     caller's post, liked it; one per post, and `othersCount` says how many others liked
+         *     it. `post_removed` / `comment_removed`: an administrator removed the caller's post or
+         *     comment; a system notification with `reason`. `post_attachment_blocked`: the malware
+         *     scan found something in a file the caller attached to a post (FR-8.7); a system
+         *     notification, linking to the post.
          * @enum {string}
          */
-        NotificationType: "connection_request_received" | "connection_request_accepted" | "account_warning" | "group_added" | "attachment_blocked" | "project_join_request" | "project_join_request_accepted" | "project_join_request_rejected" | "project_invitation" | "project_invitation_accepted" | "project_invitation_rejected" | "project_member_role_changed" | "project_member_removed" | "project_ownership_transferred";
+        NotificationType: "connection_request_received" | "connection_request_accepted" | "account_warning" | "group_added" | "attachment_blocked" | "project_join_request" | "project_join_request_accepted" | "project_join_request_rejected" | "project_invitation" | "project_invitation_accepted" | "project_invitation_rejected" | "project_member_role_changed" | "project_member_removed" | "project_ownership_transferred" | "post_comment" | "post_like" | "post_removed" | "comment_removed" | "post_attachment_blocked";
         /**
          * @description The user who caused the notification. A system notification comes from ResearchSphere
          *     and has no actor: the field is left out, and a client treats null the same way.
@@ -5117,7 +5714,8 @@ export interface components {
              * @description The web client path of the item it is about (FR-9.5):
              *     `/network` for a received request, `/profile/{actorId}` for an accepted one,
              *     `/warnings/{warningId}` for a warning, `/messaging/{conversationId}` for a group
-             *     and for a blocked attachment, `/projects/{projectId}` for every project type.
+             *     and for a blocked attachment, `/projects/{projectId}` for every project type,
+             *     `/posts/{postId}` for a comment or a like, and `/feed` for a removal.
              */
             link: string;
             actor?: components["schemas"]["NotificationActor"];
@@ -5132,6 +5730,13 @@ export interface components {
              *     pending, so the client can offer Accept and Ignore.
              */
             requestPending?: boolean;
+            /**
+             * @description Only for `post_like`: how many others than the actor like the post now, for "X
+             *     and N others".
+             */
+            othersCount?: number;
+            /** @description Only for `post_removed` and `comment_removed`, what the administrator gave as the reason. */
+            reason?: string;
         };
         /**
          * @description The item a notification is about, as it is now, for types whose sentence names it
@@ -6336,6 +6941,263 @@ export interface components {
             /** @description At most 1,000 characters after trimming; empty means none. */
             note?: string;
         };
+        /**
+         * @description One of the author's own works: a publication they confirmed on their profile, or a
+         *     project they are a member of (FR-8.1).
+         */
+        PostLinkInput: {
+            /** @enum {string} */
+            type: "publication" | "project";
+            /** @description The publication's or project's ID. */
+            id: string;
+        };
+        PostCreate: {
+            /**
+             * @description Plain text, 1 to 5,000 characters after trimming (FR-8.1, NFR-8.2); may be empty or
+             *     left out when the post has attachments.
+             */
+            body?: string;
+            link?: components["schemas"]["PostLinkInput"];
+            attachmentIds?: components["schemas"]["PostAttachmentIds"];
+        };
+        /**
+         * @description Attachments in the order to show (FR-8.7): at most 4 images or exactly 1 file, no
+         *     repeats. On an edit, the post's attachments become exactly these; one left out is
+         *     deleted.
+         */
+        PostAttachmentIds: string[];
+        PostUploadStart: {
+            /**
+             * @description `image` (JPEG, PNG, WebP) or `file` (PDF, DOCX, PPTX, XLSX).
+             * @enum {string}
+             */
+            kind: "image" | "file";
+            /** @description The file's name, for display only; its extension is set from the content. */
+            name: string;
+            /**
+             * Format: int64
+             * @description The file's size in bytes; storage accepts exactly this many.
+             */
+            size: number;
+        };
+        PostUploadTicket: {
+            /**
+             * Format: uuid
+             * @description The upload, for `completePostAttachmentUpload`.
+             */
+            id: string;
+            /** @description Where to POST the form (the storage service, not the API). */
+            url: string;
+            /** @description Form fields to send, in any order, before the file part named `file`. */
+            fields: {
+                [key: string]: string;
+            };
+            /**
+             * Format: date-time
+             * @description Storage refuses the POST after this time.
+             */
+            expiresAt: string;
+        };
+        PostAttachment: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "image" | "file";
+            /** @description For display only. */
+            name: string;
+            /** Format: int64 */
+            size: number;
+            /** @enum {string} */
+            contentType: "image/jpeg" | "image/png" | "image/webp" | "application/pdf" | "application/vnd.openxmlformats-officedocument.wordprocessingml.document" | "application/vnd.openxmlformats-officedocument.presentationml.presentation" | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            /**
+             * @description Only a clean file is served; an infected one was deleted.
+             * @enum {string}
+             */
+            status: "pending" | "clean" | "infected" | "failed";
+            /** @description An image's width in pixels, as shown upright; null for a file. */
+            width: number | null;
+            height: number | null;
+        };
+        /**
+         * @description The preview card of the first web address in the post (FR-8.8), read by the server
+         *     from the page's `og:title`, `og:site_name`, `og:description` and `og:image`. Plain
+         *     text (NFR-8.2). Left out until fetched, and when the page gave no card.
+         */
+        LinkPreview: {
+            url: string;
+            title: string;
+            siteName: string | null;
+            description: string | null;
+            /** @description The image is at `getLinkPreviewImage`. */
+            hasImage: boolean;
+        };
+        /** @description The fields to change (FR-8.5). A missing field keeps its value; `link` null removes the link. */
+        PostUpdate: {
+            body?: string;
+            link?: {
+                /** @enum {string} */
+                type: "publication" | "project";
+                id: string;
+            } | null;
+            attachmentIds?: components["schemas"]["PostAttachmentIds"];
+        };
+        /**
+         * @description The work a post links to, as the viewer may see it. Left out when the post has no
+         *     link, and when the viewer may not see the project (an archived project of which the
+         *     viewer is not a member, or one whose owner has blocked the viewer).
+         */
+        PostLink: {
+            /** @enum {string} */
+            type: "publication" | "project";
+            /** Format: uuid */
+            id: string;
+            title: string;
+        };
+        Post: {
+            /** Format: uuid */
+            id: string;
+            author: components["schemas"]["ProjectPerson"];
+            /** @description Plain text as the author wrote it. A client shows it as text and may turn web addresses in it into links (NFR-8.2). */
+            body: string;
+            link?: components["schemas"]["PostLink"];
+            /**
+             * @description The post's attachments in order (FR-8.7); `[]` when none. Only the author sees an
+             *     attachment that is not `clean` (pending its scan, or found infected, or failed);
+             *     every other viewer sees only the clean ones, so a post may show fewer to them.
+             */
+            attachments: components["schemas"]["PostAttachment"][];
+            linkPreview?: components["schemas"]["LinkPreview"];
+            /** @description Likes by accounts that are not suspended (FR-8.3). */
+            likeCount: number;
+            likedByMe: boolean;
+            /** @description The comments the viewer would see in the list (FR-8.4). */
+            commentCount: number;
+            /** @description The author has edited the post (FR-8.5). */
+            edited: boolean;
+            /** Format: date-time */
+            editedAt: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        PostPage: {
+            items: components["schemas"]["Post"][];
+            /** @description Pass as `cursor` to get the next page; null on the last page. */
+            nextCursor: string | null;
+        };
+        PostLikes: {
+            likeCount: number;
+            likedByMe: boolean;
+        };
+        CommentCreate: {
+            /** @description Plain text, 1 to 2,000 characters after trimming (FR-8.4, NFR-8.2). */
+            body: string;
+        };
+        Comment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            postId: string;
+            author: components["schemas"]["ProjectPerson"];
+            body: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description The caller wrote the comment or the post, so may delete it. */
+            canDelete: boolean;
+        };
+        CommentPage: {
+            items: components["schemas"]["Comment"][];
+            /** @description Pass as `cursor` to get the next page; null on the last page. */
+            nextCursor: string | null;
+        };
+        PostSearchResult: components["schemas"]["Post"] & {
+            /**
+             * @description `text` when the text contains the query; `meaning` when only the meaning search found it.
+             * @enum {string}
+             */
+            matchedOn: "text" | "meaning";
+        };
+        PostSearchPage: {
+            /**
+             * @description As in project search (AI-5.4).
+             * @enum {string}
+             */
+            mode: "hybrid" | "keyword" | "keyword_fallback";
+            items: components["schemas"]["PostSearchResult"][];
+            total: number;
+            page: number;
+            /** @description Always 20. */
+            pageSize: number;
+        };
+        PostReport: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            postId: string;
+            /**
+             * Format: uuid
+             * @description The reported comment; null when the post itself is reported.
+             */
+            commentId: string | null;
+            /** @enum {string} */
+            status: "open" | "resolved";
+            reason: components["schemas"]["ReportReason"];
+            details: string | null;
+            reporter: components["schemas"]["MessageReportPerson"];
+            /** @description The reported item's author, whom a removal would name. */
+            author: components["schemas"]["MessageReportPerson"];
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string|null} */
+            outcome: "dismissed" | "action_taken" | null;
+            note: string | null;
+            /** Format: date-time */
+            resolvedAt: string | null;
+        };
+        PostReportPage: {
+            items: components["schemas"]["PostReport"][];
+            page: number;
+            pageSize: number;
+            /** @description Reports with this status on all pages. */
+            total: number;
+        };
+        /** @description The reported post or comment as it is now, whatever its state. */
+        ReportedContent: {
+            /** Format: uuid */
+            id: string;
+            body: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            editedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When its author deleted it.
+             */
+            deletedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When an administrator removed it.
+             */
+            removedAt: string | null;
+            removalReason: string | null;
+        };
+        PostReportDetail: {
+            report: components["schemas"]["PostReport"];
+            post: components["schemas"]["ReportedContent"];
+            comment?: components["schemas"]["ReportedContent"];
+            /** @description The post's attachments, also when it was removed (an author's delete deletes them). */
+            attachments: components["schemas"]["PostAttachment"][];
+        };
+        RemoveContentRequest: {
+            reason: components["schemas"]["ModerationReason"];
+            note?: components["schemas"]["ModerationNote"];
+            /**
+             * @description A post report about this item to resolve as `action_taken`. Unknown gets 404
+             *     with `field`, about another item 400 with `field`, already resolved 409
+             *     `report_already_resolved`; each undoes the removal.
+             */
+            reportId?: string;
+        };
         MessageUnreadCount: {
             /** @description Unread messages in active conversations. */
             total: number;
@@ -7278,6 +8140,76 @@ export interface components {
     };
     responses: {
         /**
+         * @description `bad_request` with `field`: `body` is empty after trimming, too long (5,000 characters
+         *     for a post, 2,000 for a comment) or holds a control character other than a line
+         *     break or a tab; or `link.type` or `link.id` is not valid, or names a publication the
+         *     author has not confirmed or a project the author is not a member of (`link.id`).
+         *     `invalid_attachment` with `field: attachmentIds`: an attachment that is not the
+         *     author's, already on another post, expired, infected or failed, a repeat, or more
+         *     than 4 images or more than 1 file, or images and a file together (FR-8.7).
+         */
+        PostInvalid: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description `file_too_large`: over the largest image or file (`limitBytes`).
+         *     `storage_limit_reached`: the caller's post attachments would pass their storage limit
+         *     (`usedBytes`, `limitBytes`).
+         */
+        PostAttachmentTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["StorageLimitError"];
+            };
+        };
+        /**
+         * @description `rate_limited`: the caller has confirmed `POST_UPLOADS_PER_HOUR` uploads in the
+         *     current hour, or started `POST_UPLOAD_BYTES_PER_DAY` bytes in the current day.
+         */
+        PostUploadRateLimited: {
+            headers: {
+                /** @description Seconds until the window ends. */
+                "Retry-After": number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description A field is not valid (`bad_request`, with `field`), or the caller wrote the item
+         *     (`cannot_report_own_content`).
+         */
+        ContentReportInvalid: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description `rate_limited`: the caller has published 20 posts, edited 50 times, commented 100
+         *     times or reported 20 items in the current day (each counted on its own).
+         */
+        FeedRateLimited: {
+            headers: {
+                /** @description Seconds until the action is accepted again. */
+                "Retry-After": number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
          * @description `cannot_message_self`, `invalid_body` (empty after trimming, over 5,000 characters,
          *     or holding a NUL character; or no body and no attachments), `invalid_attachment`
          *     (`field: attachmentIds`: more than 5, a repeated ID, or one that cannot be sent), or
@@ -8031,6 +8963,15 @@ export interface components {
          */
         ReportId: string;
         /**
+         * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+         *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+         */
+        PostId: string;
+        /** @description The comment's ID, a UUID; a value that is not a UUID gets 404 `not_found`. */
+        CommentId: string;
+        /** @description The `nextCursor` of the previous page; left out for the first page. */
+        FeedCursor: string;
+        /**
          * @description The message's ID, a UUID. It is declared as a plain string so that the login check
          *     runs before it is read (FR-3.1); a value that is not a UUID names no message and gets
          *     404 `not_found`.
@@ -8665,6 +9606,17 @@ export interface operations {
     listUsers: {
         parameters: {
             query?: {
+                /**
+                 * @description Only users whose name or email address contains this text, ignoring letter case
+                 *     (FR-15.3). Trimmed; empty means every user; at most 100 characters.
+                 */
+                q?: string;
+                /**
+                 * @description Only users in this state now: `active` (verified, not suspended), `suspended`,
+                 *     `unverified`, or `restricted` (a messaging restriction in force, FR-15.6). Left
+                 *     out, every user. Any other value gets 400 `bad_request`.
+                 */
+                status?: string;
                 /** @description The page to return, from 1. Defaults to 1. */
                 page?: number;
                 /**
@@ -9020,6 +9972,268 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description The report is already resolved (`report_already_resolved`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listPostReports: {
+        parameters: {
+            query?: {
+                /** @description `open` or `resolved`; `open` when left out. Any other value gets 400 `bad_request`. */
+                status?: string;
+                /** @description The page to return, from 1. Defaults to 1. A value below 1 gets 400 `bad_request`. */
+                page?: components["parameters"]["PageFromOne"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of reports. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostReportPage"];
+                };
+            };
+            /** @description `status` or `page` is not valid (`bad_request`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getPostReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The report's ID, a UUID. It is declared as a plain string so that the login and role
+                 *     checks run before it is read (FR-3.1); a value that is not a UUID gets 404 `not_found`.
+                 */
+                reportId: components["parameters"]["ReportId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report and the item. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostReportDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getReportedPostAttachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The report's ID, a UUID. It is declared as a plain string so that the login and role
+                 *     checks run before it is read (FR-3.1); a value that is not a UUID gets 404 `not_found`.
+                 */
+                reportId: components["parameters"]["ReportId"];
+                /**
+                 * @description The attachment's ID, a UUID. It is declared as a plain string so that the login check
+                 *     runs before it is read (FR-3.1); a value that is not a UUID names no attachment and
+                 *     gets 404 `not_found`.
+                 */
+                attachmentId: components["parameters"]["AttachmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            302: components["responses"]["AttachmentRedirect"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AttachmentNotReady"];
+            410: components["responses"]["AttachmentRemoved"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    resolvePostReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The report's ID, a UUID. It is declared as a plain string so that the login and role
+                 *     checks run before it is read (FR-3.1); a value that is not a UUID gets 404 `not_found`.
+                 */
+                reportId: components["parameters"]["ReportId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveProjectReportRequest"];
+            };
+        };
+        responses: {
+            /** @description The report, now resolved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostReport"];
+                };
+            };
+            /** @description `outcome` or `note` is not valid (`bad_request`, with `field`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The report is already resolved (`report_already_resolved`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    removePost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveContentRequest"];
+            };
+        };
+        responses: {
+            /** @description The post is removed; the body is the audit row. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModerationAction"];
+                };
+            };
+            400: components["responses"]["ModerationInvalid"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ModerationForbidden"];
+            /**
+             * @description No such post, or one its author has deleted (`not_found`); or the `reportId` is
+             *     unknown (`not_found`, with `field`).
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description The post is already removed (`already_removed`), or the report is already resolved
+             *     (`report_already_resolved`). Nothing is changed.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    removeComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The comment's ID, a UUID; a value that is not a UUID gets 404 `not_found`. */
+                commentId: components["parameters"]["CommentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveContentRequest"];
+            };
+        };
+        responses: {
+            /** @description The comment is removed; the body is the audit row. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModerationAction"];
+                };
+            };
+            400: components["responses"]["ModerationInvalid"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ModerationForbidden"];
+            /**
+             * @description No such comment, or one its author has deleted (`not_found`); or the `reportId` is
+             *     unknown (`not_found`, with `field`).
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description The comment is already removed (`already_removed`), or the report is already
+             *     resolved (`report_already_resolved`). Nothing is changed.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13628,6 +14842,651 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    createPost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostCreate"];
+            };
+        };
+        responses: {
+            /** @description The post, as its author sees it. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Post"];
+                };
+            };
+            400: components["responses"]["PostInvalid"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AccountSuspendedOrForbidden"];
+            429: components["responses"]["FeedRateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    startPostAttachmentUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostUploadStart"];
+            };
+        };
+        responses: {
+            /** @description Send the file to storage with this presigned POST. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostUploadTicket"];
+                };
+            };
+            /** @description `bad_request` with `field`: `kind`, `name` or `size`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AccountSuspendedOrForbidden"];
+            413: components["responses"]["PostAttachmentTooLarge"];
+            429: components["responses"]["PostUploadRateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    completePostAttachmentUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The upload's `id`, a UUID declared as a plain string; anything else gets 404. */
+                uploadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attachment, waiting for its scan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostAttachment"];
+                };
+            };
+            /** @description `type_mismatch` or `invalid_image`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AccountSuspendedOrForbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `upload_incomplete`: storage has no file for this upload yet. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["PostAttachmentTooLarge"];
+            /** @description `unsupported_type`: the content is not an allowed image or file. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getPostAttachment: {
+        parameters: {
+            query?: {
+                /** @description `original` (default) or `display`. */
+                variant?: "original" | "display";
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+                /**
+                 * @description The attachment's ID, a UUID. It is declared as a plain string so that the login check
+                 *     runs before it is read (FR-3.1); a value that is not a UUID names no attachment and
+                 *     gets 404 `not_found`.
+                 */
+                attachmentId: components["parameters"]["AttachmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            302: components["responses"]["AttachmentRedirect"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AttachmentNotReady"];
+            410: components["responses"]["AttachmentRemoved"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    viewPostAttachmentPdf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+                /**
+                 * @description The attachment's ID, a UUID. It is declared as a plain string so that the login check
+                 *     runs before it is read (FR-3.1); a value that is not a UUID names no attachment and
+                 *     gets 404 `not_found`.
+                 */
+                attachmentId: components["parameters"]["AttachmentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The PDF. */
+            200: {
+                headers: {
+                    "Content-Disposition": string;
+                    "X-Content-Type-Options": string;
+                    "Content-Security-Policy": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["AttachmentNotReady"];
+            410: components["responses"]["AttachmentRemoved"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getLinkPreviewImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            302: components["responses"]["AttachmentRedirect"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getPost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The post. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Post"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deletePost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The post is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AccountSuspendedOrForbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updatePost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostUpdate"];
+            };
+        };
+        responses: {
+            /** @description The post as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Post"];
+                };
+            };
+            400: components["responses"]["PostInvalid"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AccountSuspendedOrForbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["FeedRateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getFeed: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page; left out for the first page. */
+                cursor?: components["parameters"]["FeedCursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of posts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostPage"];
+                };
+            };
+            /** @description `cursor` is not one this server gave (`bad_request`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listUserPosts: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page; left out for the first page. */
+                cursor?: components["parameters"]["FeedCursor"];
+            };
+            header?: never;
+            path: {
+                /** @description The author's ID. A value that is not a UUID gets an empty list. */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of posts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostPage"];
+                };
+            };
+            /** @description `cursor` is not one this server gave (`bad_request`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    likePost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The post's likes now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostLikes"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AccountSuspendedOrForbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    unlikePost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The post's likes now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostLikes"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AccountSuspendedOrForbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listPostComments: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page; left out for the first page. */
+                cursor?: components["parameters"]["FeedCursor"];
+            };
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of comments. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentPage"];
+                };
+            };
+            /** @description `cursor` is not one this server gave (`bad_request`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentCreate"];
+            };
+        };
+        responses: {
+            /** @description The comment. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comment"];
+                };
+            };
+            400: components["responses"]["PostInvalid"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AccountSuspendedOrForbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["FeedRateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+                /** @description The comment's ID, a UUID; a value that is not a UUID gets 404 `not_found`. */
+                commentId: components["parameters"]["CommentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The comment is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AccountSuspendedOrForbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    reportPost: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description The report is stored. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectReportReceipt"];
+                };
+            };
+            400: components["responses"]["ContentReportInvalid"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AccountSuspendedOrForbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The caller already has an open report of this post (`already_reported`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["FeedRateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    reportComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The post's ID, a UUID. Declared as a plain string so that the login and role checks
+                 *     run before it is read; a value that is not a UUID gets 404 `not_found`.
+                 */
+                postId: components["parameters"]["PostId"];
+                /** @description The comment's ID, a UUID; a value that is not a UUID gets 404 `not_found`. */
+                commentId: components["parameters"]["CommentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description The report is stored. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectReportReceipt"];
+                };
+            };
+            400: components["responses"]["ContentReportInvalid"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AccountSuspendedOrForbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The caller already has an open report of this comment (`already_reported`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["FeedRateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     searchProjects: {
         parameters: {
             query?: {
@@ -13731,6 +15590,53 @@ export interface operations {
              * @description `q` is missing or, after trimming, not 2 to 300 characters in `auto` mode or 2 to
              *     100 in `keyword` mode (`invalid_query`), or `mode`, `institution`, `interest` or
              *     `page` is not valid (`bad_request`).
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["SearchRateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    searchPosts: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The search text after trimming: 2 to 300 characters in `auto` mode, 2 to 100 in
+                 *     `keyword` mode. Declared optional only so that a missing `q` gets 400
+                 *     `invalid_query`.
+                 */
+                q?: string;
+                /** @description `auto` or `keyword`; any other value gets 400 `bad_request`. */
+                mode?: "auto" | "keyword";
+                /** @description The page to return, 1 to 50, 20 results each. Defaults to 1. */
+                page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of results. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostSearchPage"];
+                };
+            };
+            /**
+             * @description `q` is missing or not 2 to 300 characters (`auto`) or 2 to 100 (`keyword`) after
+             *     trimming (`invalid_query`), or `mode` or `page` is not valid (`bad_request`).
              */
             400: {
                 headers: {

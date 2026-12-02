@@ -23,6 +23,7 @@ const (
 	CodeNotSuspended         = "not_suspended"
 	CodeRestrictionNotActive = "restriction_not_active"
 	CodeReportResolved       = "report_already_resolved"
+	CodeAlreadyRemoved       = "already_removed"
 )
 
 // Service is what the handler needs from the usecase.
@@ -36,6 +37,7 @@ type Service interface {
 	PendingWarnings(ctx context.Context, userID string) ([]domain.Warning, error)
 	Warning(ctx context.Context, userID, id string) (domain.Warning, error)
 	Acknowledge(ctx context.Context, userID, id string) error
+	RemoveContent(ctx context.Context, adminID string, kind domain.ContentKind, id string, in domain.Input) (domain.Action, error)
 }
 
 // Handler implements the moderation operations of gen.StrictServerInterface.
@@ -68,7 +70,7 @@ var fieldMessages = map[string]string{
 	"kind":     "This kind of restriction does not exist.",
 	"days":     "A restriction lasts 1 to 90 days.",
 	"until":    "A suspension ends 1 to 365 days from now.",
-	"reportId": "This report is about another user.",
+	"reportId": "This report is about another user or item.",
 }
 
 // refusalOf sorts the errors of the actions; nil for any other error.
@@ -95,6 +97,8 @@ func refusalOf(err error) *refusal {
 		return conflict(CodeRestrictionNotActive, "This restriction has already ended.")
 	case errors.Is(err, domain.ErrReportResolved):
 		return conflict(CodeReportResolved, "This report is already resolved.")
+	case errors.Is(err, domain.ErrAlreadyRemoved):
+		return conflict(CodeAlreadyRemoved, "This has already been removed.")
 	}
 	return nil
 }
@@ -391,7 +395,7 @@ func actionBody(a domain.Action) (gen.ModerationAction, error) {
 	for _, f := range []struct {
 		from *string
 		to   **openapi_types.UUID
-	}{{a.AdminID, &b.AdminId}, {a.ReportID, &b.ReportId}, {a.WarningID, &b.WarningId}, {a.RestrictionID, &b.RestrictionId}} {
+	}{{a.AdminID, &b.AdminId}, {a.ReportID, &b.ReportId}, {a.WarningID, &b.WarningId}, {a.RestrictionID, &b.RestrictionId}, {a.ContentID, &b.ContentId}} {
 		if f.from == nil {
 			continue
 		}

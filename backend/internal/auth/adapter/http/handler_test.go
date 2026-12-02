@@ -33,9 +33,10 @@ type fakeService struct {
 	password string                // new password given to ResetPassword
 	change   usecase.ChangePasswordInput
 	deleted  usecase.DeleteAccountInput
-	users    []domain.User // returned by ListUsers
-	page     int           // given to ListUsers
-	pageSize int           // given to ListUsers
+	users    []domain.User     // returned by ListUsers
+	page     int               // given to ListUsers
+	pageSize int               // given to ListUsers
+	filter   domain.UserFilter // given to ListUsers
 
 	restrictedUntil *time.Time
 	restrictedErr   error
@@ -92,8 +93,8 @@ func (f *fakeService) Login(_ context.Context, in usecase.LoginInput) (usecase.L
 	return f.result, f.err
 }
 
-func (f *fakeService) ListUsers(_ context.Context, page, pageSize int) (domain.UserPage, error) {
-	f.page, f.pageSize = page, pageSize
+func (f *fakeService) ListUsers(_ context.Context, filter domain.UserFilter, page, pageSize int) (domain.UserPage, error) {
+	f.page, f.pageSize, f.filter = page, pageSize, filter
 	if f.err != nil {
 		return domain.UserPage{}, f.err
 	}

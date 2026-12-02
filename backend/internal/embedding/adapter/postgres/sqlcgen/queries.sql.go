@@ -77,6 +77,15 @@ func (q *Queries) ClaimJobs(ctx context.Context, arg ClaimJobsParams) ([]ClaimJo
 	return items, nil
 }
 
+const deletePostEmbedding = `-- name: DeletePostEmbedding :exec
+DELETE FROM post_embeddings WHERE post_id = $1
+`
+
+func (q *Queries) DeletePostEmbedding(ctx context.Context, postID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deletePostEmbedding, postID)
+	return err
+}
+
 const deleteProfileEmbedding = `-- name: DeleteProfileEmbedding :exec
 DELETE FROM profile_embeddings WHERE user_id = $1
 `
@@ -179,6 +188,44 @@ func (q *Queries) JobStats(ctx context.Context) ([]JobStatsRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const postEmbeddingStats = `-- name: PostEmbeddingStats :one
+SELECT count(*)::bigint                                  AS total,
+       count(*) FILTER (WHERE model = $1)::bigint    AS current_model
+FROM post_embeddings
+`
+
+type PostEmbeddingStatsRow struct {
+	Total        int64
+	CurrentModel int64
+}
+
+func (q *Queries) PostEmbeddingStats(ctx context.Context, model string) (PostEmbeddingStatsRow, error) {
+	row := q.db.QueryRow(ctx, postEmbeddingStats, model)
+	var i PostEmbeddingStatsRow
+	err := row.Scan(&i.Total, &i.CurrentModel)
+	return i, err
+}
+
+const postSourceBody = `-- name: PostSourceBody :one
+
+SELECT p.body
+FROM posts p
+JOIN users a ON a.id = p.author_id
+WHERE p.id = $1 AND p.deleted_at IS NULL AND p.removed_at IS NULL
+  AND a.email_verified_at IS NOT NULL
+`
+
+// Posts (AI-1.3, AI-5.3; slice 27). Only a live post by a verified author who is not
+// suspended now has an embedding; a deletion or removal deletes it in its own transaction
+// (migration 000043). A suspension does not delete it: post search leaves suspended authors
+// out, and the embedding is still good when the suspension ends.
+func (q *Queries) PostSourceBody(ctx context.Context, postID pgtype.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, postSourceBody, postID)
+	var body string
+	err := row.Scan(&body)
+	return body, err
 }
 
 const profileEmbeddingStats = `-- name: ProfileEmbeddingStats :one
@@ -380,6 +427,19 @@ func (q *Queries) ProjectSourceFields(ctx context.Context, projectID pgtype.UUID
 	return i, err
 }
 
+const queueAllPosts = `-- name: QueueAllPosts :one
+SELECT count(*)::bigint AS queued
+FROM (SELECT embedding_enqueue('post', p.id, 1::smallint, $1::boolean)
+      FROM posts p WHERE p.deleted_at IS NULL AND p.removed_at IS NULL) q
+`
+
+func (q *Queries) QueueAllPosts(ctx context.Context, force bool) (int64, error) {
+	row := q.db.QueryRow(ctx, queueAllPosts, force)
+	var queued int64
+	err := row.Scan(&queued)
+	return queued, err
+}
+
 const queueAllProfiles = `-- name: QueueAllProfiles :one
 SELECT count(*)::bigint AS queued
 FROM (
@@ -422,6 +482,30 @@ func (q *Queries) QueueAllVenues(ctx context.Context, force bool) (int64, error)
 	var queued int64
 	err := row.Scan(&queued)
 	return queued, err
+}
+
+const queueStalePosts = `-- name: QueueStalePosts :execrows
+INSERT INTO embedding_jobs (owner_type, owner_id, priority)
+SELECT 'post', e.post_id, 1
+FROM post_embeddings e
+WHERE e.model <> $1
+  AND NOT EXISTS (SELECT 1 FROM embedding_jobs j WHERE j.owner_type = 'post' AND j.owner_id = e.post_id)
+ORDER BY e.post_id
+LIMIT $2
+ON CONFLICT (owner_type, owner_id) DO NOTHING
+`
+
+type QueueStalePostsParams struct {
+	Model string
+	Lim   int32
+}
+
+func (q *Queries) QueueStalePosts(ctx context.Context, arg QueueStalePostsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, queueStalePosts, arg.Model, arg.Lim)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const queueStaleProfiles = `-- name: QueueStaleProfiles :execrows
@@ -546,6 +630,44 @@ func (q *Queries) RetryJob(ctx context.Context, arg RetryJobParams) error {
 		arg.Generation,
 	)
 	return err
+}
+
+const savePostEmbedding = `-- name: SavePostEmbedding :execrows
+WITH owner AS (
+    SELECT id FROM posts WHERE id = $5 AND deleted_at IS NULL AND removed_at IS NULL FOR UPDATE
+)
+INSERT INTO post_embeddings (post_id, model, content_hash, embedding, chunk_count)
+SELECT owner.id, $1, $2, CAST($3::text AS vector), $4 FROM owner
+ON CONFLICT (post_id) DO UPDATE
+SET model        = EXCLUDED.model,
+    content_hash = EXCLUDED.content_hash,
+    embedding    = EXCLUDED.embedding,
+    chunk_count  = EXCLUDED.chunk_count,
+    updated_at   = now()
+`
+
+type SavePostEmbeddingParams struct {
+	Model       string
+	ContentHash string
+	Embedding   string
+	ChunkCount  int16
+	PostID      pgtype.UUID
+}
+
+// Only while the post is live. FOR UPDATE holds it, as for venues: a deletion or removal that
+// comes first is seen here, one that comes later waits and its trigger deletes this.
+func (q *Queries) SavePostEmbedding(ctx context.Context, arg SavePostEmbeddingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, savePostEmbedding,
+		arg.Model,
+		arg.ContentHash,
+		arg.Embedding,
+		arg.ChunkCount,
+		arg.PostID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const saveProfileEmbedding = `-- name: SaveProfileEmbedding :execrows
@@ -704,6 +826,22 @@ func (q *Queries) SaveVenueEmbedding(ctx context.Context, arg SaveVenueEmbedding
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const storedPostEmbedding = `-- name: StoredPostEmbedding :one
+SELECT model, content_hash FROM post_embeddings WHERE post_id = $1
+`
+
+type StoredPostEmbeddingRow struct {
+	Model       string
+	ContentHash string
+}
+
+func (q *Queries) StoredPostEmbedding(ctx context.Context, postID pgtype.UUID) (StoredPostEmbeddingRow, error) {
+	row := q.db.QueryRow(ctx, storedPostEmbedding, postID)
+	var i StoredPostEmbeddingRow
+	err := row.Scan(&i.Model, &i.ContentHash)
+	return i, err
 }
 
 const storedProfileEmbedding = `-- name: StoredProfileEmbedding :one

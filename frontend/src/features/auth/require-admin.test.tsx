@@ -4,7 +4,7 @@ import AdminPage from "@/app/(app)/admin/page";
 import AdminReportPage from "@/app/(app)/admin/reports/[reportId]/page";
 import AdminUserPage from "@/app/(app)/admin/users/[userId]/page";
 import { getVenueSyncStatus, listResearchFields, listVenues } from "@/features/event/api";
-import { getMessageReport, getUserModeration, listMessageReports } from "@/features/moderation/api";
+import { getMessageReport, getUserModeration, listMessageReports, listPostReports } from "@/features/moderation/api";
 
 import { AccessNotice, noAccessMessage } from "./access-notice";
 import { listUsers } from "./api";
@@ -80,6 +80,7 @@ describe("/admin", () => {
     mockUseSession.mockReturnValue(signedInAs("admin"));
     mockListUsers.mockResolvedValue({ ok: true, data: { items: [], page: 1, pageSize: 20, total: 0 } });
     mockListReports.mockResolvedValue({ ok: true, data: { items: [], page: 1, pageSize: 20, total: 0 } });
+    jest.mocked(listPostReports).mockResolvedValue({ ok: true, data: { items: [], page: 1, pageSize: 20, total: 0 } });
     jest.mocked(listResearchFields).mockResolvedValue({ ok: true, data: [] });
     jest.mocked(listVenues).mockResolvedValue({
       ok: true,
@@ -88,7 +89,7 @@ describe("/admin", () => {
     jest.mocked(getVenueSyncStatus).mockResolvedValue({ ok: true, data: { daily: true, sources: [] } });
     render(<AdminPage />);
     expect(await screen.findByRole("table", { name: /Venues/ })).toBeTruthy();
-    await screen.findByText("No open reports.");
+    expect(await screen.findAllByText("No open reports.")).toHaveLength(2);
     await screen.findByText("No users on this page.");
     await screen.findByText("Daily schedule on");
     expect(mockListUsers).toHaveBeenCalledWith(1, 20);
@@ -109,6 +110,7 @@ describe("/admin", () => {
     expect(getMessageReport).not.toHaveBeenCalled();
     expect(getUserModeration).not.toHaveBeenCalled();
     expect(listMessageReports).not.toHaveBeenCalled();
+    expect(listPostReports).not.toHaveBeenCalled();
     expect(mockListUsers).not.toHaveBeenCalled();
     expect(listVenues).not.toHaveBeenCalled();
     expect(getVenueSyncStatus).not.toHaveBeenCalled();

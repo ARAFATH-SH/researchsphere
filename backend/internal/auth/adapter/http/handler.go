@@ -69,7 +69,7 @@ type service interface {
 	ResetPassword(ctx context.Context, token, newPassword string) error
 	ChangePassword(ctx context.Context, in usecase.ChangePasswordInput) error
 	DeleteAccount(ctx context.Context, in usecase.DeleteAccountInput) error
-	ListUsers(ctx context.Context, page, pageSize int) (domain.UserPage, error)
+	ListUsers(ctx context.Context, f domain.UserFilter, page, pageSize int) (domain.UserPage, error)
 }
 
 // CookieConfig sets the attributes of the session cookies.
@@ -463,9 +463,23 @@ func (h *Handler) ListUsers(ctx context.Context, req gen.ListUsersRequestObject)
 	if req.Params.PageSize != nil {
 		pageSize = *req.Params.PageSize
 	}
-	res, err := h.svc.ListUsers(ctx, page, pageSize)
-	if errors.Is(err, domain.ErrInvalidPage) {
+	var f domain.UserFilter
+	if req.Params.Q != nil {
+		f.Q = *req.Params.Q
+	}
+	if req.Params.Status != nil {
+		f.Status = *req.Params.Status
+	}
+	res, err := h.svc.ListUsers(ctx, f, page, pageSize)
+	switch {
+	case errors.Is(err, domain.ErrInvalidPage):
 		return gen.ListUsers400JSONResponse{Code: httpx.CodeBadRequest, Message: "Page and page size must be whole numbers of at least 1."}, nil
+	case errors.Is(err, domain.ErrInvalidUserQuery):
+		field := "q"
+		return gen.ListUsers400JSONResponse{Code: httpx.CodeBadRequest, Message: "The search text can have at most 100 characters.", Field: &field}, nil
+	case errors.Is(err, domain.ErrInvalidUserStatus):
+		field := "status"
+		return gen.ListUsers400JSONResponse{Code: httpx.CodeBadRequest, Message: "Status must be active, suspended, unverified or restricted.", Field: &field}, nil
 	}
 	if err != nil {
 		return nil, err

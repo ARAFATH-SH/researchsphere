@@ -59,3 +59,50 @@ describe("project notification links", () => {
     expect(projectIdOf({ ...projectNotice("project_invitation"), type: "group_added" })).toBeNull();
   });
 });
+
+describe("feed notification sentences (FR-9.3, FR-9.7, FR-15.2)", () => {
+  const postId = "4c2f7d3e-0000-4000-8000-0000000000d1";
+  function feedNotice(over: Partial<Notification>): Notification {
+    return {
+      id: "n-2",
+      type: "post_comment",
+      createdAt: "2026-12-03T10:00:00Z",
+      read: false,
+      link: `/posts/${postId}`,
+      actor: { userId: "4c2f7d3e-0000-4000-8000-0000000000c1", fullName: "Nafisa Hasan", photoUrl: null },
+      ...over,
+    };
+  }
+
+  it("says who commented and links to the post", () => {
+    const n = feedNotice({ type: "post_comment" });
+    expect(sentenceFor(n)).toBe("Nafisa Hasan commented on your post.");
+    expect(linkFor(n)).toBe(`/posts/${postId}`);
+  });
+
+  it.each([
+    [undefined, "Nafisa Hasan liked your post."],
+    [0, "Nafisa Hasan liked your post."],
+    [1, "Nafisa Hasan and 1 other liked your post."],
+    [4, "Nafisa Hasan and 4 others liked your post."],
+  ])("names the latest liker and %s others", (othersCount, sentence) => {
+    const n = feedNotice({ type: "post_like", ...(othersCount === undefined ? {} : { othersCount }) });
+    expect(sentenceFor(n)).toBe(sentence);
+    expect(linkFor(n)).toBe(`/posts/${postId}`);
+  });
+
+  it("gives an administrator's removal with its reason, from ResearchSphere", () => {
+    expect(sentenceFor(feedNotice({ type: "post_removed", actor: undefined, link: "/feed", reason: "Advertising" }))).toBe(
+      "Your post was removed by ResearchSphere: Advertising",
+    );
+    expect(sentenceFor(feedNotice({ type: "comment_removed", actor: undefined, link: "/feed" }))).toBe(
+      "Your comment was removed by ResearchSphere.",
+    );
+  });
+
+  it("says a post's file failed its virus check", () => {
+    expect(sentenceFor(feedNotice({ type: "post_attachment_blocked", actor: undefined }))).toBe(
+      "A file you attached to a post was removed because it failed a virus check.",
+    );
+  });
+});

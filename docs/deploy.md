@@ -10,6 +10,7 @@ migrations, and before announcing the release.
 | 000028 (embedding pipeline) | `make embed-backfill` | Queues every verified, not suspended profile and every project for its AI embedding once (AI-1.5); the running API embeds them | Profiles and projects saved before the pipeline have no embedding until they change |
 | 000035 (project files) | `make backfill-main-tex` | Gives the starting `main.tex` (FR-10.4) to every project that has no file, with its title and its owner's name; prints how many | Projects created before slice 21 have no files; new projects get `main.tex` when they are created |
 | 000041 (title-and-abstract embeddings) | `make embed-backfill` | Queues every profile, project and venue once (AI-1.5); the running API's worker gives each project with an abstract its new title-and-abstract vector and skips every embedding whose text and model have not changed | Venue recommendations (AI-6.1) rank by this vector; a project saved before 000041 has none, so its members see `processing` until it is made or the project changes |
+| 000043 (feed) | `make embed-backfill` | Queues every live post once, with the other owners (AI-1.5); the triggers of 000043 queue every new or edited post from then on | Post search (AI-5.3) finds a post by meaning only once it has an embedding; posts written before 000043 have none until queued |
 
 ## Settings and services for direct figure uploads (from migration 000036)
 
@@ -31,6 +32,23 @@ Figures go from the browser straight to the bucket with a presigned POST (FR-12.
 
 Migration 000036 needs no command. Its down migration deletes figures over 5 MB, as the old
 limit cannot hold them.
+
+## Post attachments and link previews (from migrations 000046 to 000048)
+
+Post attachments (FR-8.7) use the figure upload path, so the bucket's CORS and clamd's limits
+above apply as they are; link previews (FR-8.8) make the API fetch web pages (`docs/decisions.md`
+2026-12-03). Before the release that applies 000046:
+
+- **Limits.** `POST_IMAGE_MAX_BYTES` (10M), `POST_FILE_MAX_BYTES` (20M), `POST_UPLOAD_BYTES_PER_DAY`
+  (200M), `POST_STORAGE_PER_USER_BYTES` (1G) and `POST_UPLOADS_PER_HOUR` (30) are optional; the
+  API refuses to start with a file limit above `CLAMAV_MAX_BYTES` or 100M.
+- **Outbound HTTP.** The API now connects to public web servers on ports 80 and 443 for previews.
+  It refuses private and metadata addresses itself; an egress firewall that allows only those
+  ports to the internet is a good second line. With no outbound access, posts just show no cards.
+
+Migrations 000046 to 000048 need no command. 000046's down migration deletes every post
+attachment and link preview (their objects are queued for deletion) and gives posts that had
+only attachments a placeholder text.
 
 ## Real-time editing: the sync server (from migration 000037)
 

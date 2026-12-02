@@ -5,13 +5,13 @@ import type { PeopleSearch } from "./api";
 // maxPage is the last page the search API returns (FR-6.1, FR-10.3).
 export const maxPage = 50;
 
-// SearchType is the result tab: researchers (FR-6) or open projects (FR-10.3).
-export type SearchType = "people" | "projects";
+// SearchType is the result tab: researchers (FR-6), open projects (FR-10.3) or posts (AI-5.3).
+export type SearchType = "people" | "projects" | "posts";
 
 // SearchState is the whole search as the URL holds it.
 export type SearchState = PeopleSearch & { type: SearchType };
 
-// readSearch reads the search state from the URL: type (projects, or absent for people), q,
+// readSearch reads the search state from the URL: type (projects, posts, or absent for people), q,
 // institution, interest (repeated), page and mode (keyword, or absent for a search by
 // meaning). q is trimmed; a page that is not 1 to 50 becomes 1.
 export function readSearch(params: URLSearchParams): SearchState {
@@ -22,12 +22,12 @@ export function readSearch(params: URLSearchParams): SearchState {
     interests: params.getAll("interest").filter((name) => name.trim() !== ""),
     page: Number.isInteger(page) && page >= 1 && page <= maxPage ? page : 1,
     keywordOnly: params.get("mode") === "keyword",
-    type: params.get("type") === "projects" ? "projects" : "people",
+    type: params.get("type") === "projects" ? "projects" : params.get("type") === "posts" ? "posts" : "people",
   };
 }
 
 // searchHref is the URL of a search state; the people tab, empty filters, page 1 and the
-// default mode (by meaning) are left out. The projects tab has no filters.
+// default mode (by meaning) are left out. The projects and posts tabs have no filters.
 export function searchHref({
   q,
   institution,
@@ -37,8 +37,8 @@ export function searchHref({
   type = "people",
 }: PeopleSearch & { type?: SearchType }): string {
   const params = new URLSearchParams({ q });
-  if (type === "projects") {
-    params.set("type", "projects");
+  if (type === "projects" || type === "posts") {
+    params.set("type", type);
     if (page > 1) params.set("page", String(page));
     if (keywordOnly) params.set("mode", "keyword");
     return `/search?${params}`;

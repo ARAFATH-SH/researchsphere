@@ -18,6 +18,7 @@ const (
 	OwnerProfile OwnerType = "profile"
 	OwnerProject OwnerType = "project"
 	OwnerVenue   OwnerType = "venue"
+	OwnerPost    OwnerType = "post"
 	// OwnerProjectAbstract is a project's second vector, made from its title and abstract
 	// only, for venue recommendations (AI-6.1; slice 25). It is not a job type: the project
 	// job makes it beside the project's own embedding, and it is stored in
@@ -26,7 +27,7 @@ const (
 )
 
 // OwnerTypes lists every owner type, in the order the admin statistics show them.
-var OwnerTypes = []OwnerType{OwnerProfile, OwnerProject, OwnerVenue}
+var OwnerTypes = []OwnerType{OwnerProfile, OwnerProject, OwnerVenue, OwnerPost}
 
 // MaxChunks is how many chunks of at most 512 tokens one embedding averages (AI-1.1).
 const MaxChunks = 8
@@ -146,6 +147,9 @@ type Store interface {
 	ProjectSource(ctx context.Context, projectID string) (ProjectSource, error)
 	// VenueSource returns ErrNotFound when the venue is gone or was removed.
 	VenueSource(ctx context.Context, venueID string) (VenueSource, error)
+	// PostBody returns a live post's text (AI-1.3, AI-5.3); ErrNotFound when the post is gone,
+	// deleted or removed, or its author is not verified.
+	PostBody(ctx context.Context, postID string) (string, error)
 	// StoredEmbedding returns ErrNotFound when the owner has none.
 	StoredEmbedding(ctx context.Context, owner OwnerType, ownerID string) (Stored, error)
 	// SaveEmbedding inserts or replaces the embedding, only while the owner is still
