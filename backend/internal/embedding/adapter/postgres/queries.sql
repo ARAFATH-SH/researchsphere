@@ -255,6 +255,59 @@ SELECT count(*)::bigint                                  AS total,
        count(*) FILTER (WHERE model = @model)::bigint    AS current_model
 FROM venue_embeddings;
 
+-- Posts (AI-1.3, AI-5.3; slice 27). Only a live post by a verified author who is not
+-- suspended now has an embedding; a deletion or removal deletes it in its own transaction
+-- (migration 000043). A suspension does not delete it: post search leaves suspended authors
+-- out, and the embedding is still good when the suspension ends.
+
+-- name: PostSourceBody :one
+SELECT p.body
+FROM posts p
+JOIN users a ON a.id = p.author_id
+WHERE p.id = @post_id AND p.deleted_at IS NULL AND p.removed_at IS NULL
+  AND a.email_verified_at IS NOT NULL;
+
+-- name: StoredPostEmbedding :one
+SELECT model, content_hash FROM post_embeddings WHERE post_id = @post_id;
+
+-- name: SavePostEmbedding :execrows
+-- Only while the post is live. FOR UPDATE holds it, as for venues: a deletion or removal that
+-- comes first is seen here, one that comes later waits and its trigger deletes this.
+WITH owner AS (
+    SELECT id FROM posts WHERE id = @post_id AND deleted_at IS NULL AND removed_at IS NULL FOR UPDATE
+)
+INSERT INTO post_embeddings (post_id, model, content_hash, embedding, chunk_count)
+SELECT owner.id, @model, @content_hash, CAST(@embedding::text AS vector), @chunk_count FROM owner
+ON CONFLICT (post_id) DO UPDATE
+SET model        = EXCLUDED.model,
+    content_hash = EXCLUDED.content_hash,
+    embedding    = EXCLUDED.embedding,
+    chunk_count  = EXCLUDED.chunk_count,
+    updated_at   = now();
+
+-- name: DeletePostEmbedding :exec
+DELETE FROM post_embeddings WHERE post_id = @post_id;
+
+-- name: QueueStalePosts :execrows
+INSERT INTO embedding_jobs (owner_type, owner_id, priority)
+SELECT 'post', e.post_id, 1
+FROM post_embeddings e
+WHERE e.model <> @model
+  AND NOT EXISTS (SELECT 1 FROM embedding_jobs j WHERE j.owner_type = 'post' AND j.owner_id = e.post_id)
+ORDER BY e.post_id
+LIMIT @lim
+ON CONFLICT (owner_type, owner_id) DO NOTHING;
+
+-- name: QueueAllPosts :one
+SELECT count(*)::bigint AS queued
+FROM (SELECT embedding_enqueue('post', p.id, 1::smallint, @force::boolean)
+      FROM posts p WHERE p.deleted_at IS NULL AND p.removed_at IS NULL) q;
+
+-- name: PostEmbeddingStats :one
+SELECT count(*)::bigint                                  AS total,
+       count(*) FILTER (WHERE model = @model)::bigint    AS current_model
+FROM post_embeddings;
+
 -- name: InsertAIAdminAction :exec
 INSERT INTO ai_admin_actions (admin_id, action, queued) VALUES (@admin_id, @action, @queued);
 

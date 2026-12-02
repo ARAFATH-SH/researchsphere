@@ -350,7 +350,7 @@ func (okAuth) ChangePassword(context.Context, authusecase.ChangePasswordInput) e
 
 func (okAuth) DeleteAccount(context.Context, authusecase.DeleteAccountInput) error { return nil }
 
-func (okAuth) ListUsers(_ context.Context, page, pageSize int) (authdomain.UserPage, error) {
+func (okAuth) ListUsers(_ context.Context, _ authdomain.UserFilter, page, pageSize int) (authdomain.UserPage, error) {
 	return authdomain.UserPage{
 		Users:    []authdomain.User{{ID: okUserID, Email: "ada@example.org", FullName: "Ada", Role: authdomain.RoleAdmin, CreatedAt: time.Now()}},
 		Page:     page,

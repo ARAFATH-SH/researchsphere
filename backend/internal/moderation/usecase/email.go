@@ -45,3 +45,13 @@ func restoreEmail(to domain.Account, reason string) domain.Email {
 	return email(to, "Your ResearchSphere account is restored", fmt.Sprintf(
 		"An administrator has ended the suspension of your account, so you can log in again.\n\nReason:\n%s", reason))
 }
+
+// removalEmail names the kind of item and the reason, never the item's text (section 8.1).
+func removalEmail(to domain.Account, kind domain.ContentKind, reason string) domain.Email {
+	what := "post"
+	if kind == domain.ContentComment {
+		what = "comment"
+	}
+	return email(to, "An administrator removed your "+what+" on ResearchSphere", fmt.Sprintf(
+		"An administrator has removed one of your %ss, so nobody can see it any more.\n\nReason:\n%s", what, reason))
+}

@@ -19,6 +19,17 @@ const (
 	ActionRestrictionLifted ActionKind = "restriction_lifted"
 	ActionSuspension        ActionKind = "suspension"
 	ActionRestoration       ActionKind = "restoration"
+	ActionPostRemoved       ActionKind = "post_removed"
+	ActionCommentRemoved    ActionKind = "comment_removed"
+)
+
+// ContentKind is what a removal hides (FR-15.2).
+type ContentKind string
+
+// Content kinds.
+const (
+	ContentPost    ContentKind = "post"
+	ContentComment ContentKind = "comment"
 )
 
 // KindMessaging is the one kind of restriction: no sending messages or message requests.
@@ -92,6 +103,7 @@ type NewAction struct {
 	WarningID     *string
 	RestrictionID *string
 	EndsAt        *time.Time
+	ContentID     *string // the post or comment a removal hid
 }
 
 // Action is an audit row as the history shows it. It holds the internal note, so it goes only
@@ -109,6 +121,7 @@ type Action struct {
 	WarningID      *string
 	RestrictionID  *string
 	EndsAt         *time.Time
+	ContentID      *string
 	AcknowledgedAt *time.Time
 	LiftedAt       *time.Time
 	CreatedAt      time.Time
@@ -208,6 +221,20 @@ type Reports interface {
 	ResolveForAction(ctx context.Context, adminID, reportID, userID string, note *string) error
 }
 
+// Content removes posts and comments (FR-15.2). The social module owns them; cmd/api
+// implements this with its usecase, in the context's transaction.
+type Content interface {
+	// Author returns the item's author and whether it is removed already. ErrNotFound for an
+	// unknown item and for one its author deleted.
+	Author(ctx context.Context, kind ContentKind, id string) (authorID string, removed bool, err error)
+	// Remove hides the item for everyone and tells its author in the app. ErrAlreadyRemoved
+	// when it is no longer live.
+	Remove(ctx context.Context, kind ContentKind, id, authorID, adminID, reason string) error
+	// ResolveReport resolves a post report as action_taken. ErrReportNotFound,
+	// ErrReportResolved, or an *InvalidFieldError for a report about another item.
+	ResolveReport(ctx context.Context, adminID, reportID string, kind ContentKind, id string, note *string) error
+}
+
 // Notifier tells a user in the app. cmd/api implements it with the notification usecase, in
 // the context's transaction.
 type Notifier interface {
@@ -236,6 +263,7 @@ var (
 	ErrInvalidPage          = errors.New("moderation: page is not a whole number of at least 1")
 	ErrReportNotFound       = errors.New("moderation: report not found")
 	ErrReportResolved       = errors.New("moderation: report already resolved")
+	ErrAlreadyRemoved       = errors.New("moderation: the post or comment is already removed")
 )
 
 // InvalidFieldError names the request field that broke its rule.

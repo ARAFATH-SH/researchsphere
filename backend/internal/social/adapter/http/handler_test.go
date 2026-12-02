@@ -29,8 +29,6 @@ var (
 	other = domain.Person{UserID: otherID, FullName: "Bob", Headline: ptr("Researcher"), PhotoFileID: ptr(photoID)}
 )
 
-func ptr(s string) *string { return &s }
-
 // fakeService returns err from every operation and remembers its arguments.
 type fakeService struct {
 	err           error

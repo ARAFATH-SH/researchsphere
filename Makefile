@@ -151,7 +151,7 @@ purge-compile-output: ## Delete PDFs and logs of compiles that started before=<R
 	@test -n "$(before)" || { echo "Usage: make purge-compile-output before=2026-11-23T21:10:27+06:00 [apply=1]"; exit 1; }
 	cd backend && go run ./cmd/purgecompileoutput -before "$(before)" $(if $(filter 1,$(apply)),-apply,)
 
-embed-backfill: ## Queue every verified, not suspended profile, every project and every venue for its AI embedding once (AI-1.5); the running API embeds them
+embed-backfill: ## Queue every verified, not suspended profile, every project, every venue and every live post for its AI embedding once (AI-1.5); the running API embeds them
 	cd backend && go run ./cmd/api -embed-backfill
 
 # The list of disposable email domains (FR-17.2), CC0, from github.com/disposable-email-domains.

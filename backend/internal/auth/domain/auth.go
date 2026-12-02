@@ -43,6 +43,21 @@ const (
 	RoleAdmin      = "admin"
 )
 
+// User states an administrator may filter the users list by (FR-15.3), judged now.
+const (
+	UserStatusActive     = "active"     // verified and not suspended
+	UserStatusSuspended  = "suspended"  // suspended now; a timed suspension that ended does not count
+	UserStatusUnverified = "unverified" // email address not verified
+	UserStatusRestricted = "restricted" // a messaging restriction in force (FR-15.6)
+)
+
+// UserFilter narrows the users list (FR-15.3). Q matches the name or email address, ignoring
+// letter case; empty matches everyone. Status is one of the UserStatus constants or empty.
+type UserFilter struct {
+	Q      string
+	Status string
+}
+
 // UserPage is one page of the users list an administrator sees (FR-15.3).
 type UserPage struct {
 	Users    []User
@@ -188,6 +203,10 @@ var (
 	// ErrInvalidPage refuses a list page or page size below 1, or a page so far out that
 	// its offset does not fit a query parameter.
 	ErrInvalidPage = errors.New("page or page size is not valid")
+	// ErrInvalidUserStatus refuses a users list status that is not a UserStatus constant.
+	ErrInvalidUserStatus = errors.New("user status is not valid")
+	// ErrInvalidUserQuery refuses a users list search text over MaxUserQuery characters.
+	ErrInvalidUserQuery = errors.New("user search text is not valid")
 	// ErrNotFound is returned by a Store or Tx when the row does not exist.
 	ErrNotFound = errors.New("not found")
 )

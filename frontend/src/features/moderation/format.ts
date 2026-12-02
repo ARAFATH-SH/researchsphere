@@ -18,6 +18,8 @@ export const actionLabels: Record<ModerationAction["action"], string> = {
   restriction_lifted: "Restriction lifted",
   suspension: "Suspended",
   restoration: "Restored",
+  post_removed: "Post removed",
+  comment_removed: "Comment removed",
 };
 
 // isActiveRestriction says whether a history row is a restriction still in force.

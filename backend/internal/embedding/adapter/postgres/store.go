@@ -179,6 +179,22 @@ func (s *Store) VenueSource(ctx context.Context, venueID string) (domain.VenueSo
 	return src, nil
 }
 
+// PostBody reads a live post's text (AI-1.3).
+func (s *Store) PostBody(ctx context.Context, postID string) (string, error) {
+	id, ok := parseUUID(postID)
+	if !ok {
+		return "", domain.ErrNotFound
+	}
+	body, err := s.q(ctx).PostSourceBody(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", domain.ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read post source: %w", err)
+	}
+	return body, nil
+}
+
 // StoredEmbedding returns the owner's model and hash.
 func (s *Store) StoredEmbedding(ctx context.Context, owner domain.OwnerType, ownerID string) (domain.Stored, error) {
 	id, ok := parseUUID(ownerID)
@@ -205,6 +221,10 @@ func (s *Store) StoredEmbedding(ctx context.Context, owner domain.OwnerType, own
 	case domain.OwnerVenue:
 		var row sqlcgen.StoredVenueEmbeddingRow
 		row, err = s.q(ctx).StoredVenueEmbedding(ctx, id)
+		model, hash = row.Model, row.ContentHash
+	case domain.OwnerPost:
+		var row sqlcgen.StoredPostEmbeddingRow
+		row, err = s.q(ctx).StoredPostEmbedding(ctx, id)
 		model, hash = row.Model, row.ContentHash
 	default:
 		return domain.Stored{}, unknownOwner(owner)
@@ -245,6 +265,10 @@ func (s *Store) SaveEmbedding(ctx context.Context, e domain.Embedding) (bool, er
 		n, err = s.q(ctx).SaveVenueEmbedding(ctx, sqlcgen.SaveVenueEmbeddingParams{
 			Model: e.Model, ContentHash: e.ContentHash, Embedding: vectorText(e.Vector), ChunkCount: int16(e.ChunkCount), VenueID: id,
 		})
+	case domain.OwnerPost:
+		n, err = s.q(ctx).SavePostEmbedding(ctx, sqlcgen.SavePostEmbeddingParams{
+			Model: e.Model, ContentHash: e.ContentHash, Embedding: vectorText(e.Vector), ChunkCount: int16(e.ChunkCount), PostID: id,
+		})
 	default:
 		return false, unknownOwner(e.OwnerType)
 	}
@@ -258,7 +282,7 @@ func (s *Store) SaveEmbedding(ctx context.Context, e domain.Embedding) (bool, er
 func (s *Store) DeleteEmbedding(ctx context.Context, owner domain.OwnerType, ownerID string) error {
 	id, ok := parseUUID(ownerID)
 	if !ok {
-		if owner == domain.OwnerProfile || owner == domain.OwnerProject || owner == domain.OwnerProjectAbstract || owner == domain.OwnerVenue {
+		if owner == domain.OwnerProfile || owner == domain.OwnerProject || owner == domain.OwnerProjectAbstract || owner == domain.OwnerVenue || owner == domain.OwnerPost {
 			return nil
 		}
 		return unknownOwner(owner)
@@ -273,6 +297,8 @@ func (s *Store) DeleteEmbedding(ctx context.Context, owner domain.OwnerType, own
 		err = s.q(ctx).DeleteProjectAbstractEmbedding(ctx, id)
 	case domain.OwnerVenue:
 		err = s.q(ctx).DeleteVenueEmbedding(ctx, id)
+	case domain.OwnerPost:
+		err = s.q(ctx).DeletePostEmbedding(ctx, id)
 	default:
 		return unknownOwner(owner)
 	}
@@ -315,11 +341,22 @@ func (s *Store) QueueStale(ctx context.Context, model string, limit int) (int, e
 		}
 		n += m
 	}
+	if left := limit - int(n); left > 0 {
+		rest, err := int32Of(left)
+		if err != nil {
+			return 0, err
+		}
+		m, err := q.QueueStalePosts(ctx, sqlcgen.QueueStalePostsParams{Model: model, Lim: rest})
+		if err != nil {
+			return 0, fmt.Errorf("queue stale post embeddings: %w", err)
+		}
+		n += m
+	}
 	return int(n), nil
 }
 
-// QueueAll queues every eligible owner at low priority: profiles, projects, then venues not
-// removed.
+// QueueAll queues every eligible owner at low priority: profiles, projects, venues not
+// removed, then live posts.
 func (s *Store) QueueAll(ctx context.Context, force bool) (int, error) {
 	q := s.q(ctx)
 	n, err := q.QueueAllProfiles(ctx, force)
@@ -334,7 +371,11 @@ func (s *Store) QueueAll(ctx context.Context, force bool) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("queue all venue embeddings: %w", err)
 	}
-	return int(n + m + v), nil
+	p, err := q.QueueAllPosts(ctx, force)
+	if err != nil {
+		return 0, fmt.Errorf("queue all post embeddings: %w", err)
+	}
+	return int(n + m + v + p), nil
 }
 
 // Rebuild queues every eligible owner, forced, and records the action, in one transaction.
@@ -379,6 +420,10 @@ func (s *Store) Stats(ctx context.Context, model string) ([]domain.OwnerStats, e
 	if err != nil {
 		return nil, fmt.Errorf("venue embedding stats: %w", err)
 	}
+	post, err := q.PostEmbeddingStats(ctx, model)
+	if err != nil {
+		return nil, fmt.Errorf("post embedding stats: %w", err)
+	}
 	jobs, err := q.JobStats(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("job stats: %w", err)
@@ -387,6 +432,7 @@ func (s *Store) Stats(ctx context.Context, model string) ([]domain.OwnerStats, e
 		domain.OwnerProfile: {OwnerType: domain.OwnerProfile, Total: int(prof.Total), CurrentModel: int(prof.CurrentModel)},
 		domain.OwnerProject: {OwnerType: domain.OwnerProject, Total: int(proj.Total), CurrentModel: int(proj.CurrentModel)},
 		domain.OwnerVenue:   {OwnerType: domain.OwnerVenue, Total: int(venue.Total), CurrentModel: int(venue.CurrentModel)},
+		domain.OwnerPost:    {OwnerType: domain.OwnerPost, Total: int(post.Total), CurrentModel: int(post.CurrentModel)},
 	}
 	for _, j := range jobs {
 		t := domain.OwnerType(j.OwnerType)

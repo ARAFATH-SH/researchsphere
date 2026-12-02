@@ -79,6 +79,15 @@ var jsonBodyRoutes = []struct {
 	{http.MethodPatch, "/api/v1/projects/" + okProjectID + "/files/" + okProjectFileID, "path", `{"path":5}`, "path", "path must be a string."},
 	{http.MethodPost, "/api/v1/projects/" + okProjectID + "/files/uploads", "path", `{"path":"a.png","size":"big"}`, "size", "size must be a whole number."},
 	{http.MethodPut, "/api/v1/projects/" + okProjectID + "/files/" + okProjectFileID + "/content", "content", `{"content":"x","version":"2"}`, "version", "version must be a whole number."},
+	// The feed (FR-8, FR-15.2).
+	{http.MethodPost, "/api/v1/posts", "body", `{"body":5}`, "body", "body must be a string."},
+	{http.MethodPatch, "/api/v1/posts/" + okUserID, "", `{"body":5}`, "body", "body must be a string."},
+	{http.MethodPost, "/api/v1/posts/" + okUserID + "/comments", "body", `{"body":5}`, "body", "body must be a string."},
+	{http.MethodPost, "/api/v1/posts/" + okUserID + "/reports", "reason", `{"reason":5}`, "reason", "reason must be a string."},
+	{http.MethodPost, "/api/v1/posts/" + okUserID + "/comments/" + okUserID + "/reports", "reason", `{"reason":5}`, "reason", "reason must be a string."},
+	{http.MethodPost, "/api/v1/admin/post-reports/" + okUserID + "/resolve", "outcome", `{"outcome":5}`, "outcome", "outcome must be a string."},
+	{http.MethodPost, "/api/v1/admin/posts/" + okUserID + "/removal", "reason", `{"reason":5}`, "reason", "reason must be a string."},
+	{http.MethodPost, "/api/v1/admin/comments/" + okUserID + "/removal", "reason", `{"reason":5}`, "reason", "reason must be a string."},
 	// The sync server's internal operations (slice 22), sent with its token.
 	{http.MethodPost, "/api/v1/internal/sync/tickets/redeem", "fileId", `{"fileId":"` + okProjectFileID + `","ticket":5}`, "ticket", "ticket must be a string."},
 	{http.MethodPost, "/api/v1/internal/sync/access", "checks", `{"checks":5}`, "checks", "checks must be a list."},

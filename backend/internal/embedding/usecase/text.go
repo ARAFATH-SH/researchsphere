@@ -18,6 +18,7 @@ const (
 	textVersion        = "profile-text-v1\n"
 	projectTextVersion = "project-text-v1\n"
 	venueTextVersion   = "venue-text-v1\n"
+	postTextVersion    = "post-text-v1\n"
 	// projectAbstractTextVersion is hashed with every title-and-abstract text (AI-6.1).
 	projectAbstractTextVersion = "project-abstract-text-v1\n"
 )
@@ -106,6 +107,19 @@ func VenueText(src domain.VenueSource) string {
 	return strings.Join(lines, "\n")
 }
 
+// PostText is the one place a post's embedding text is built (AI-1.3, AI-5.3): its plain
+// text, with each run of whitespace collapsed to one space. The author and the link are left
+// out: search matches what the post says.
+func PostText(body string) string {
+	return oneLine(body)
+}
+
+// PostContentHash is ContentHash for a post text.
+func PostContentHash(text string) string {
+	sum := sha256.Sum256([]byte(postTextVersion + text))
+	return hex.EncodeToString(sum[:])
+}
+
 // VenueContentHash is ContentHash for a venue text.
 func VenueContentHash(text string) string {
 	sum := sha256.Sum256([]byte(venueTextVersion + text))
@@ -131,6 +145,8 @@ func hashOf(owner domain.OwnerType, text string) string {
 		return ProjectContentHash(text)
 	case domain.OwnerVenue:
 		return VenueContentHash(text)
+	case domain.OwnerPost:
+		return PostContentHash(text)
 	case domain.OwnerProjectAbstract:
 		return ProjectAbstractContentHash(text)
 	}

@@ -52,6 +52,19 @@ const (
 	TypeProjectMemberRemoved     Type = "project_member_removed"
 	// TypeProjectOwnershipTransferred: the actor made the recipient the owner.
 	TypeProjectOwnershipTransferred Type = "project_ownership_transferred"
+
+	// The feed (FR-9.3, FR-9.7, FR-15.2). The subject is the post, or the comment for
+	// TypeCommentRemoved.
+	//
+	// TypePostComment: the actor commented on the recipient's post; one per commenter and post.
+	TypePostComment Type = "post_comment"
+	// TypePostLike: the actor, the latest liker, liked the recipient's post; one per post, and
+	// the list says how many others like it (Item.OthersCount).
+	TypePostLike Type = "post_like"
+	// TypePostRemoved, TypeCommentRemoved: an administrator removed the recipient's post or
+	// comment. System notifications; the list carries the reason (Item.Reason).
+	TypePostRemoved    Type = "post_removed"
+	TypeCommentRemoved Type = "comment_removed"
 )
 
 // Subject kinds: what a notification's SubjectID names.
@@ -60,6 +73,8 @@ const (
 	SubjectWarning           = "warning"
 	SubjectConversation      = "conversation"
 	SubjectProject           = "project"
+	SubjectPost              = "post"
+	SubjectComment           = "comment"
 )
 
 // Spec describes one Type.
@@ -71,6 +86,9 @@ type Spec struct {
 	// ShowsSubject is set when the client's sentence names the subject (the group of
 	// group_added): the list then carries its current title, from SubjectTitles.
 	ShowsSubject bool
+	// ShowsReason is set for the removal types: the list carries the reason the recipient's
+	// item was removed with, from RemovalReasons.
+	ShowsReason bool
 }
 
 // Registry maps every Type to its Spec. A stored type without an entry is an error when
@@ -106,6 +124,25 @@ var Registry = map[Type]Spec{
 	TypeProjectMemberRoleChanged:    projectSpec,
 	TypeProjectMemberRemoved:        projectSpec,
 	TypeProjectOwnershipTransferred: projectSpec,
+	TypePostComment: {
+		SubjectKind: SubjectPost,
+		Link:        func(n Notification) string { return "/posts/" + n.SubjectID },
+	},
+	TypePostLike: {
+		SubjectKind: SubjectPost,
+		Link:        func(n Notification) string { return "/posts/" + n.SubjectID },
+	},
+	// A removed item cannot be opened: the link is the feed.
+	TypePostRemoved: {
+		SubjectKind: SubjectPost,
+		Link:        func(Notification) string { return "/feed" },
+		ShowsReason: true,
+	},
+	TypeCommentRemoved: {
+		SubjectKind: SubjectComment,
+		Link:        func(Notification) string { return "/feed" },
+		ShowsReason: true,
+	},
 }
 
 // projectSpec is the Spec of every project type: the subject is the project, named by its
@@ -151,6 +188,12 @@ type Item struct {
 	// Subject is the item as it is now, for a type whose Spec.ShowsSubject; nil otherwise, and
 	// when the item is gone or the recipient cannot see it.
 	Subject *Subject
+	// OthersCount is set only for TypePostLike: how many others, besides the actor, like the
+	// post now ("X and N others").
+	OthersCount *int
+	// Reason is set only for a type whose Spec.ShowsReason: why the item was removed. Never
+	// the item's text.
+	Reason *string
 }
 
 // Subject is the item a notification is about, with its current title.
@@ -165,6 +208,13 @@ type Subject struct {
 // is gone or that viewerID cannot see has no entry.
 type SubjectTitles interface {
 	Titles(ctx context.Context, viewerID, kind string, ids []string) (map[string]string, error)
+}
+
+// RemovalReasons gives the reasons the user's own removed posts and comments among ids were
+// removed with; the social module implements it. An id that is not the user's removed item
+// has no entry.
+type RemovalReasons interface {
+	RemovalReasons(ctx context.Context, userID string, ids []string) (map[string]string, error)
 }
 
 // Cursor is the position after the last item of a page: the list is ordered by
@@ -198,7 +248,8 @@ type Store interface {
 	// Put stores n (ID, CreatedAt and ReadAt are ignored). Where the schema allows one
 	// notification of n.Type per recipient and actor (the connection types), or per
 	// recipient, actor and subject (the project types), it replaces the existing one: the
-	// new subject, created now, unread.
+	// new subject, created now, unread. A post_like is one per recipient and post (the new
+	// actor replaces the old), a post_comment one per recipient, actor and post.
 	// It returns the stored notification's ID.
 	Put(ctx context.Context, n Notification) (string, error)
 	// DeleteBySubject deletes the notifications of type t about subjectID and returns
@@ -210,6 +261,10 @@ type Store interface {
 	// DeleteFrom deletes the notifications of type t about subjectID that actorID caused and
 	// returns their recipients.
 	DeleteFrom(ctx context.Context, t Type, subjectID, actorID string) ([]string, error)
+	// PostUnliked updates recipientID's post_like notification about postID after likerID
+	// took back their like: it names the latest other liker, or is deleted when nobody but
+	// the recipient likes the post. changed reports whether it was deleted.
+	PostUnliked(ctx context.Context, postID, recipientID, likerID string) (deleted bool, err error)
 	// Find returns one visible notification of recipientID, otherwise ErrNotFound.
 	Find(ctx context.Context, recipientID, id string) (Item, error)
 	// DeleteBetween deletes everything a and b were told about each other, of any type.

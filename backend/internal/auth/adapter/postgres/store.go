@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -197,7 +198,7 @@ func (s *Store) Restore(ctx context.Context, userID string) error {
 }
 
 // ListUsers returns at most limit users after skipping offset, newest first.
-func (s *Store) ListUsers(ctx context.Context, limit, offset int) ([]domain.User, error) {
+func (s *Store) ListUsers(ctx context.Context, f domain.UserFilter, limit, offset int) ([]domain.User, error) {
 	l, err := int32Of(limit)
 	if err != nil {
 		return nil, err
@@ -206,7 +207,7 @@ func (s *Store) ListUsers(ctx context.Context, limit, offset int) ([]domain.User
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.q.ListUsers(ctx, sqlcgen.ListUsersParams{PageLimit: l, PageOffset: o})
+	rows, err := s.q.ListUsers(ctx, sqlcgen.ListUsersParams{Q: f.Q, Pattern: userPattern(f.Q), Status: f.Status, PageLimit: l, PageOffset: o})
 	if err != nil {
 		return nil, fmt.Errorf("list users: %w", err)
 	}
@@ -227,9 +228,9 @@ func (s *Store) ListUsers(ctx context.Context, limit, offset int) ([]domain.User
 	return users, nil
 }
 
-// CountUsers returns how many users exist.
-func (s *Store) CountUsers(ctx context.Context) (int, error) {
-	n, err := s.q.CountUsers(ctx)
+// CountUsers returns how many users the filter matches.
+func (s *Store) CountUsers(ctx context.Context, f domain.UserFilter) (int, error) {
+	n, err := s.q.CountUsers(ctx, sqlcgen.CountUsersParams{Q: f.Q, Pattern: userPattern(f.Q), Status: f.Status})
 	if err != nil {
 		return 0, fmt.Errorf("count users: %w", err)
 	}
@@ -669,4 +670,11 @@ func (t tx) LockUnverifiedBefore(ctx context.Context, userID string, cutoff time
 		return false, fmt.Errorf("lock unverified user: %w", err)
 	}
 	return purge, nil
+}
+
+var userLikeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// userPattern is the ILIKE pattern of q anywhere in a value, passed as a parameter.
+func userPattern(q string) string {
+	return "%" + userLikeEscaper.Replace(q) + "%"
 }

@@ -227,3 +227,332 @@ FROM blocks b
 JOIN users o ON o.id = b.blocked_id
 WHERE b.blocker_id = @user_id
   AND o.email_verified_at IS NOT NULL AND o.suspended_at IS NULL;
+
+-- ---------------------------------------------------------------------------
+-- The feed (FR-8.1 to FR-8.6), post reports and removals (FR-15.2) and post search (AI-5.3);
+-- slice 27, migration 000043. One visibility rule everywhere (docs/decisions.md, 2026-12-02):
+-- a post p by author a is seen by viewer_id when it is neither deleted nor removed, the
+-- author is verified and not suspended now (a timed suspension counts until it ends), the
+-- viewer is the author or one of the author's connections, and neither has blocked the
+-- other. Each query below repeats that rule; keep them alike.
+-- ---------------------------------------------------------------------------
+
+-- name: LockOwnedPublication :one
+-- The author's confirmed link to the publication, FOR SHARE: unlinking it waits until the
+-- post is stored, and then its trigger drops the post's link (000043).
+SELECT publication_id FROM user_publications
+WHERE user_id = @user_id AND publication_id = @publication_id AND confirmed_at IS NOT NULL
+FOR SHARE;
+
+-- name: LockMembership :one
+-- The author's membership of the project, FOR SHARE, for the same reason.
+SELECT project_id FROM project_members
+WHERE user_id = @user_id AND project_id = @project_id
+FOR SHARE;
+
+-- name: InsertPost :one
+INSERT INTO posts (author_id, body, publication_id, project_id)
+VALUES (@author_id, @body, sqlc.narg('publication_id'), sqlc.narg('project_id'))
+RETURNING id;
+
+-- name: LockOwnPost :one
+SELECT id, author_id, body, publication_id, project_id
+FROM posts
+WHERE id = @id AND author_id = @author_id AND deleted_at IS NULL AND removed_at IS NULL
+FOR UPDATE;
+
+-- name: UpdatePost :exec
+UPDATE posts
+SET body = @body, publication_id = sqlc.narg('publication_id'), project_id = sqlc.narg('project_id'), edited_at = now()
+WHERE id = @id;
+
+-- name: SoftDeletePost :exec
+UPDATE posts SET deleted_at = now() WHERE id = @id AND deleted_at IS NULL;
+
+-- name: PostCards :many
+-- The posts among ids that viewer_id may see, with their author, link, counts and the
+-- viewer's like. The link title is empty when the viewer may not see the project: a member
+-- sees any; anyone else an open or closed project whose owner is verified, not suspended and
+-- has not blocked them (as VisibleProjectTitles of the project module). The like count leaves
+-- out suspended likers; the comment count is what the viewer's comment list shows.
+SELECT p.id, p.author_id, p.body, p.created_at, p.edited_at,
+       coalesce(ap.full_name, '')::text AS author_name, ap.headline AS author_headline,
+       ap.institution AS author_institution, ap.photo_file_id AS author_photo,
+       (CASE WHEN p.publication_id IS NOT NULL THEN 'publication'
+             WHEN p.project_id IS NOT NULL THEN 'project' ELSE '' END)::text AS link_kind,
+       coalesce(p.publication_id, p.project_id) AS link_id,
+       coalesce(CASE
+           WHEN p.publication_id IS NOT NULL THEN
+               (SELECT pub.title FROM publications pub WHERE pub.id = p.publication_id)
+           WHEN p.project_id IS NOT NULL THEN
+               (SELECT pr.title FROM projects pr
+                JOIN project_members o ON o.project_id = pr.id AND o.role = 'owner'
+                JOIN users ou ON ou.id = o.user_id
+                WHERE pr.id = p.project_id
+                  AND (EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = pr.id AND m.user_id = @viewer_id::uuid)
+                       OR (pr.status <> 'archived' AND ou.email_verified_at IS NOT NULL
+                           AND (ou.suspended_at IS NULL OR ou.suspended_until <= now())
+                           AND NOT EXISTS (SELECT 1 FROM blocks x WHERE x.blocker_id = o.user_id AND x.blocked_id = @viewer_id::uuid))))
+       END, '')::text AS link_title,
+       (SELECT count(*) FROM post_likes l JOIN users lu ON lu.id = l.user_id
+        WHERE l.post_id = p.id AND (lu.suspended_at IS NULL OR lu.suspended_until <= now()))::int AS like_count,
+       EXISTS (SELECT 1 FROM post_likes l WHERE l.post_id = p.id AND l.user_id = @viewer_id::uuid)::boolean AS liked_by_me,
+       (SELECT count(*) FROM post_comments c JOIN users cu ON cu.id = c.author_id
+        WHERE c.post_id = p.id AND c.deleted_at IS NULL AND c.removed_at IS NULL
+          AND cu.email_verified_at IS NOT NULL AND (cu.suspended_at IS NULL OR cu.suspended_until <= now())
+          AND NOT EXISTS (SELECT 1 FROM blocks b
+                          WHERE (b.blocker_id = c.author_id AND b.blocked_id = @viewer_id::uuid)
+                             OR (b.blocker_id = @viewer_id::uuid AND b.blocked_id = c.author_id)))::int AS comment_count
+FROM posts p
+JOIN users a ON a.id = p.author_id
+LEFT JOIN profiles ap ON ap.user_id = p.author_id
+WHERE p.id = ANY (@ids::uuid[])
+  AND p.deleted_at IS NULL AND p.removed_at IS NULL
+  AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
+  AND (p.author_id = @viewer_id::uuid
+       OR EXISTS (SELECT 1 FROM connections c WHERE c.status = 'accepted'
+                  AND ((c.requester_id = p.author_id AND c.receiver_id = @viewer_id::uuid)
+                       OR (c.requester_id = @viewer_id::uuid AND c.receiver_id = p.author_id))))
+  AND NOT EXISTS (SELECT 1 FROM blocks b
+                  WHERE (b.blocker_id = p.author_id AND b.blocked_id = @viewer_id::uuid)
+                     OR (b.blocker_id = @viewer_id::uuid AND b.blocked_id = p.author_id));
+
+-- name: FeedPostIDs :many
+-- The viewer's feed (FR-8.2): visible posts by the viewer and their connections, newest
+-- first, after the cursor. posts_author_idx serves each author.
+SELECT p.id
+FROM posts p
+JOIN users a ON a.id = p.author_id
+WHERE p.author_id IN (
+          SELECT @viewer_id::uuid
+          UNION ALL
+          SELECT CASE WHEN c.requester_id = @viewer_id::uuid THEN c.receiver_id ELSE c.requester_id END
+          FROM connections c
+          WHERE (c.requester_id = @viewer_id::uuid OR c.receiver_id = @viewer_id::uuid) AND c.status = 'accepted')
+  AND p.deleted_at IS NULL AND p.removed_at IS NULL
+  AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
+  AND NOT EXISTS (SELECT 1 FROM blocks b
+                  WHERE (b.blocker_id = p.author_id AND b.blocked_id = @viewer_id::uuid)
+                     OR (b.blocker_id = @viewer_id::uuid AND b.blocked_id = p.author_id))
+  AND (NOT @has_cursor::boolean OR (p.created_at, p.id) < (@cursor_at::timestamptz, @cursor_id::uuid))
+ORDER BY p.created_at DESC, p.id DESC
+LIMIT @lim;
+
+-- name: UserPostIDs :many
+-- One author's visible posts (FR-8.6), newest first, after the cursor.
+SELECT p.id
+FROM posts p
+JOIN users a ON a.id = p.author_id
+WHERE p.author_id = @author_id::uuid
+  AND p.deleted_at IS NULL AND p.removed_at IS NULL
+  AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
+  AND (p.author_id = @viewer_id::uuid
+       OR EXISTS (SELECT 1 FROM connections c WHERE c.status = 'accepted'
+                  AND ((c.requester_id = p.author_id AND c.receiver_id = @viewer_id::uuid)
+                       OR (c.requester_id = @viewer_id::uuid AND c.receiver_id = p.author_id))))
+  AND NOT EXISTS (SELECT 1 FROM blocks b
+                  WHERE (b.blocker_id = p.author_id AND b.blocked_id = @viewer_id::uuid)
+                     OR (b.blocker_id = @viewer_id::uuid AND b.blocked_id = p.author_id))
+  AND (NOT @has_cursor::boolean OR (p.created_at, p.id) < (@cursor_at::timestamptz, @cursor_id::uuid))
+ORDER BY p.created_at DESC, p.id DESC
+LIMIT @lim;
+
+-- name: VisiblePostAuthor :one
+-- The author of a post the viewer may see. FOR SHARE: a like or comment stored in the same
+-- transaction never lands on a post deleted or removed meanwhile.
+SELECT p.author_id
+FROM posts p
+JOIN users a ON a.id = p.author_id
+WHERE p.id = @post_id
+  AND p.deleted_at IS NULL AND p.removed_at IS NULL
+  AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
+  AND (p.author_id = @viewer_id::uuid
+       OR EXISTS (SELECT 1 FROM connections c WHERE c.status = 'accepted'
+                  AND ((c.requester_id = p.author_id AND c.receiver_id = @viewer_id::uuid)
+                       OR (c.requester_id = @viewer_id::uuid AND c.receiver_id = p.author_id))))
+  AND NOT EXISTS (SELECT 1 FROM blocks b
+                  WHERE (b.blocker_id = p.author_id AND b.blocked_id = @viewer_id::uuid)
+                     OR (b.blocker_id = @viewer_id::uuid AND b.blocked_id = p.author_id))
+FOR SHARE OF p;
+
+-- name: InsertLike :execrows
+INSERT INTO post_likes (post_id, user_id) VALUES (@post_id, @user_id) ON CONFLICT DO NOTHING;
+
+-- name: DeleteLike :execrows
+DELETE FROM post_likes WHERE post_id = @post_id AND user_id = @user_id;
+
+-- name: PostLikes :one
+-- As PostCards counts them.
+SELECT (SELECT count(*) FROM post_likes l JOIN users lu ON lu.id = l.user_id
+        WHERE l.post_id = @post_id AND (lu.suspended_at IS NULL OR lu.suspended_until <= now()))::int AS like_count,
+       EXISTS (SELECT 1 FROM post_likes l WHERE l.post_id = @post_id AND l.user_id = @viewer_id::uuid)::boolean AS liked_by_me;
+
+-- name: InsertComment :one
+INSERT INTO post_comments (post_id, author_id, body) VALUES (@post_id, @author_id, @body)
+RETURNING id;
+
+-- name: CommentCards :many
+-- A post's comments the viewer sees (FR-8.4), oldest first, after the cursor; with only_id,
+-- just that one. The caller has checked that the viewer may see the post.
+SELECT c.id, c.post_id, c.author_id, c.body, c.created_at,
+       coalesce(cp.full_name, '')::text AS author_name, cp.headline AS author_headline,
+       cp.institution AS author_institution, cp.photo_file_id AS author_photo,
+       (c.author_id = @viewer_id::uuid OR p.author_id = @viewer_id::uuid)::boolean AS can_delete
+FROM post_comments c
+JOIN posts p ON p.id = c.post_id
+JOIN users cu ON cu.id = c.author_id
+LEFT JOIN profiles cp ON cp.user_id = c.author_id
+WHERE c.post_id = @post_id
+  AND c.deleted_at IS NULL AND c.removed_at IS NULL
+  AND cu.email_verified_at IS NOT NULL AND (cu.suspended_at IS NULL OR cu.suspended_until <= now())
+  AND NOT EXISTS (SELECT 1 FROM blocks b
+                  WHERE (b.blocker_id = c.author_id AND b.blocked_id = @viewer_id::uuid)
+                     OR (b.blocker_id = @viewer_id::uuid AND b.blocked_id = c.author_id))
+  AND (NOT @has_cursor::boolean OR (c.created_at, c.id) > (@cursor_at::timestamptz, @cursor_id::uuid))
+  AND (NOT @has_id::boolean OR c.id = @only_id::uuid)
+ORDER BY c.created_at, c.id
+LIMIT @lim;
+
+-- name: LockComment :one
+-- A live comment of a live post, and the post's author, for a delete.
+SELECT c.id, c.post_id, c.author_id, p.author_id AS post_author_id
+FROM post_comments c
+JOIN posts p ON p.id = c.post_id
+WHERE c.id = @id AND c.post_id = @post_id
+  AND c.deleted_at IS NULL AND c.removed_at IS NULL
+  AND p.deleted_at IS NULL AND p.removed_at IS NULL
+FOR UPDATE OF c;
+
+-- name: SoftDeleteComment :exec
+UPDATE post_comments SET deleted_at = now() WHERE id = @id AND deleted_at IS NULL;
+
+-- name: InsertPostReport :one
+-- post_reports_open_uq refuses a second open report of the same item by the same reporter.
+INSERT INTO post_reports (post_id, comment_id, reporter_id, reason, details)
+VALUES (@post_id, sqlc.narg('comment_id'), @reporter_id, @reason, sqlc.narg('details'))
+RETURNING id, created_at;
+
+-- name: PostReports :many
+-- Reports with the reporter, the reported item's author and the item as it is now: one
+-- report by ID (only_id), or one page of open or resolved ones, newest first.
+SELECT r.id, r.post_id, r.comment_id, r.reason, r.details, r.created_at, r.resolved_at, r.outcome, r.resolution_note,
+       r.reporter_id, coalesce(rp.full_name, '')::text AS reporter_name, rp.headline AS reporter_headline,
+       rp.photo_file_id AS reporter_photo, (ru.role = 'admin')::boolean AS reporter_admin,
+       au.id AS author_id, coalesce(ap.full_name, '')::text AS author_name, ap.headline AS author_headline,
+       ap.photo_file_id AS author_photo, (au.role = 'admin')::boolean AS author_admin,
+       p.body AS post_body, p.created_at AS post_created_at, p.edited_at AS post_edited_at,
+       p.deleted_at AS post_deleted_at, p.removed_at AS post_removed_at, p.removal_reason AS post_removal_reason,
+       c.body AS comment_body, c.created_at AS comment_created_at, c.deleted_at AS comment_deleted_at,
+       c.removed_at AS comment_removed_at, c.removal_reason AS comment_removal_reason
+FROM post_reports r
+JOIN users ru ON ru.id = r.reporter_id
+LEFT JOIN profiles rp ON rp.user_id = r.reporter_id
+JOIN posts p ON p.id = r.post_id
+LEFT JOIN post_comments c ON c.id = r.comment_id
+JOIN users au ON au.id = coalesce(c.author_id, p.author_id)
+LEFT JOIN profiles ap ON ap.user_id = au.id
+WHERE (NOT @has_id::boolean OR r.id = @only_id::uuid)
+  AND (@has_id::boolean OR (r.resolved_at IS NOT NULL) = @resolved::boolean)
+ORDER BY r.created_at DESC, r.id DESC
+LIMIT @lim OFFSET @off;
+
+-- name: CountPostReports :one
+SELECT count(*) FROM post_reports WHERE (resolved_at IS NOT NULL) = @resolved::boolean;
+
+-- name: LockPostReport :one
+SELECT id, post_id, comment_id, resolved_at FROM post_reports WHERE id = @id FOR UPDATE;
+
+-- name: ResolvePostReport :exec
+UPDATE post_reports
+SET resolved_at = now(), resolved_by = @admin_id, outcome = @outcome, resolution_note = sqlc.narg('note')
+WHERE id = @id AND resolved_at IS NULL;
+
+-- name: PostForRemoval :one
+-- A post its author has not deleted, and whether it is removed (FR-15.2).
+SELECT author_id, (removed_at IS NOT NULL)::boolean AS removed FROM posts WHERE id = @id AND deleted_at IS NULL;
+
+-- name: CommentForRemoval :one
+SELECT author_id, (removed_at IS NOT NULL)::boolean AS removed FROM post_comments WHERE id = @id AND deleted_at IS NULL;
+
+-- name: RemovePost :execrows
+UPDATE posts SET removed_at = now(), removal_reason = @reason, removed_by = @admin_id
+WHERE id = @id AND removed_at IS NULL AND deleted_at IS NULL;
+
+-- name: RemoveComment :execrows
+UPDATE post_comments SET removed_at = now(), removal_reason = @reason, removed_by = @admin_id
+WHERE id = @id AND removed_at IS NULL AND deleted_at IS NULL;
+
+-- name: RemovalReasons :many
+-- The reasons the user's own posts and comments among ids were removed with.
+SELECT p.id, coalesce(p.removal_reason, '')::text AS reason FROM posts p
+WHERE p.id = ANY (@ids::uuid[]) AND p.author_id = @user_id::uuid AND p.removed_at IS NOT NULL
+UNION ALL
+SELECT c.id, coalesce(c.removal_reason, '')::text AS reason FROM post_comments c
+WHERE c.id = ANY (@ids::uuid[]) AND c.author_id = @user_id::uuid AND c.removed_at IS NOT NULL;
+
+-- name: SearchPostIDs :many
+-- Visible posts whose text contains the pattern, ignoring letter case, newest first
+-- (AI-5.3 keyword mode). pattern is a parameter with \ % _ escaped; posts_body_trgm_idx
+-- serves it.
+SELECT p.id
+FROM posts p
+JOIN users a ON a.id = p.author_id
+WHERE p.body ILIKE @pattern::text
+  AND p.deleted_at IS NULL AND p.removed_at IS NULL
+  AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
+  AND (p.author_id = @viewer_id::uuid
+       OR EXISTS (SELECT 1 FROM connections c WHERE c.status = 'accepted'
+                  AND ((c.requester_id = p.author_id AND c.receiver_id = @viewer_id::uuid)
+                       OR (c.requester_id = @viewer_id::uuid AND c.receiver_id = p.author_id))))
+  AND NOT EXISTS (SELECT 1 FROM blocks b
+                  WHERE (b.blocker_id = p.author_id AND b.blocked_id = @viewer_id::uuid)
+                     OR (b.blocker_id = @viewer_id::uuid AND b.blocked_id = p.author_id))
+ORDER BY p.created_at DESC, p.id DESC
+LIMIT @lim OFFSET @off;
+
+-- name: CountSearchPosts :one
+SELECT count(*)
+FROM posts p
+JOIN users a ON a.id = p.author_id
+WHERE p.body ILIKE @pattern::text
+  AND p.deleted_at IS NULL AND p.removed_at IS NULL
+  AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
+  AND (p.author_id = @viewer_id::uuid
+       OR EXISTS (SELECT 1 FROM connections c WHERE c.status = 'accepted'
+                  AND ((c.requester_id = p.author_id AND c.receiver_id = @viewer_id::uuid)
+                       OR (c.requester_id = @viewer_id::uuid AND c.receiver_id = p.author_id))))
+  AND NOT EXISTS (SELECT 1 FROM blocks b
+                  WHERE (b.blocker_id = p.author_id AND b.blocked_id = @viewer_id::uuid)
+                     OR (b.blocker_id = @viewer_id::uuid AND b.blocked_id = p.author_id));
+
+-- name: SetPostHNSWIterativeScan :exec
+-- Lets the nearest-neighbour index keep scanning when the visibility rule filters out most
+-- candidates. Local to the transaction.
+SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true);
+
+-- name: SetPostHNSWEfSearch :exec
+SELECT set_config('hnsw.ef_search', @ef_search::text, true);
+
+-- name: SemanticPostIDs :many
+-- The lim visible posts whose embedding is closest in cosine distance to the query vector,
+-- among embeddings of the query's model, through post_embeddings_hnsw_idx (AI-5.3). Only the
+-- distance orders them, then the ID.
+WITH cand AS MATERIALIZED (
+    SELECT e.post_id, (e.embedding <=> CAST(@embedding::text AS vector))::float8 AS distance
+    FROM post_embeddings e
+    JOIN posts p ON p.id = e.post_id
+    JOIN users a ON a.id = p.author_id
+    WHERE e.model = @model::text
+      AND p.deleted_at IS NULL AND p.removed_at IS NULL
+      AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
+      AND (p.author_id = @viewer_id::uuid
+           OR EXISTS (SELECT 1 FROM connections c WHERE c.status = 'accepted'
+                      AND ((c.requester_id = p.author_id AND c.receiver_id = @viewer_id::uuid)
+                           OR (c.requester_id = @viewer_id::uuid AND c.receiver_id = p.author_id))))
+      AND NOT EXISTS (SELECT 1 FROM blocks b
+                      WHERE (b.blocker_id = p.author_id AND b.blocked_id = @viewer_id::uuid)
+                         OR (b.blocker_id = @viewer_id::uuid AND b.blocked_id = p.author_id))
+    ORDER BY e.embedding <=> CAST(@embedding::text AS vector)
+    LIMIT @lim
+)
+SELECT post_id FROM cand ORDER BY distance, post_id;

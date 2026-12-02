@@ -18,9 +18,9 @@ type Store interface {
 	FindUserByID(ctx context.Context, id string) (User, error)
 	// ListUsers returns at most limit users after skipping offset, newest first, with
 	// CreatedAt filled (FR-15.3).
-	ListUsers(ctx context.Context, limit, offset int) ([]User, error)
-	// CountUsers returns how many users exist.
-	CountUsers(ctx context.Context) (int, error)
+	ListUsers(ctx context.Context, f UserFilter, limit, offset int) ([]User, error)
+	// CountUsers returns how many users the filter matches.
+	CountUsers(ctx context.Context, f UserFilter) (int, error)
 	// FindCredentialsByID is FindUserByID with the password hash.
 	FindCredentialsByID(ctx context.Context, id string) (Credentials, error)
 	CreateSession(ctx context.Context, s NewSession) error

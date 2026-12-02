@@ -54,6 +54,7 @@ export function action(overrides: Partial<ModerationAction> = {}): ModerationAct
     warningId: "w1",
     restrictionId: null,
     endsAt: null,
+    contentId: null,
     acknowledgedAt: null,
     liftedAt: null,
     createdAt: "2026-11-02T10:00:00Z",

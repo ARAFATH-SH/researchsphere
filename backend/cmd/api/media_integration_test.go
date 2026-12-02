@@ -267,8 +267,9 @@ func wireEnv(t *testing.T, pool *pgxpool.Pool, rdb *goredis.Client, files *stora
 		realtime.close()
 	})
 	titles := &subjectTitles{}
+	reasons := &feedReasons{}
 	notifications := notificationusecase.New(notificationpg.NewStore(pool), notificationusecase.WithPublisher(realtime.events),
-		notificationusecase.WithSubjectTitles(titles))
+		notificationusecase.WithSubjectTitles(titles), notificationusecase.WithRemovalReasons(reasons))
 	connected := &connectionChecker{}
 	messaging := messagingusecase.New(messagingpg.NewStore(pool), postgres.NewTransactor(pool), connected, connected, messagingActors{standings: standings}, messageLimiter,
 		realtime.events, groupNotifier{notifications: notifications}, limits, now, logger)
@@ -322,6 +323,15 @@ func wireEnv(t *testing.T, pool *pgxpool.Pool, rdb *goredis.Client, files *stora
 	moderation := moderationusecase.New(moderationStore, postgres.NewTransactor(pool), moderationAccounts{auth: auth, events: realtime.events},
 		moderationReports{messaging: messaging}, moderationNotifier{notifications: notifications},
 		moderationMailer{mailer: mail}, now, logger)
+	// The feed (slice 27): post search embeds its queries only when the test gives an AI
+	// service, as people search does.
+	fs := feedSearch{vectors: feedQueryVectors{cache: lookups.QueryVectors()}, timeout: 2 * time.Second}
+	if opt.ai != nil {
+		fs.embedder = feedQueryEmbedder{q: queryEmbedder{ai: opt.ai}}
+	}
+	feed := newFeed(pool, connectLimiter, standings, notifications, fs, logger)
+	reasons.feed = feed
+	moderation.UseContent(moderationContent{feed: feed})
 	authAPI := authhttp.NewHandler(okAuth{}, authhttp.CookieConfig{})
 	if opt.realAuth {
 		authAPI = authhttp.NewHandler(auth, authhttp.CookieConfig{})
@@ -381,7 +391,7 @@ func wireEnv(t *testing.T, pool *pgxpool.Pool, rdb *goredis.Client, files *stora
 	full := newRouter(logger, up, up, up, up, authAPI,
 		profilehttp.NewHandler(profileusecase.New(profileStore, profileOpts...)),
 		mediahttp.NewHandler(images),
-		socialhttp.NewHandler(social),
+		socialhttp.NewHandler(social).WithFeed(feed),
 		notificationhttp.NewHandler(notifications),
 		messaginghttp.NewHandler(messaging, messaginghttp.WithDigests(digests)),
 		moderationhttp.NewHandler(moderation),

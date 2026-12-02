@@ -42,3 +42,7 @@ func (okModeration) Warning(context.Context, string, string) (moderationdomain.W
 }
 
 func (okModeration) Acknowledge(context.Context, string, string) error { return nil }
+
+func (okModeration) RemoveContent(context.Context, string, moderationdomain.ContentKind, string, moderationdomain.Input) (moderationdomain.Action, error) {
+	return moderationdomain.Action{ID: okUserID, UserID: okUserID}, nil
+}

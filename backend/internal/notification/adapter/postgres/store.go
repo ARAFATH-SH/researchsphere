@@ -50,11 +50,16 @@ func (s *Store) Put(ctx context.Context, n domain.Notification) (string, error) 
 	}
 	var id pgtype.UUID
 	var err error
-	if domain.IsProjectType(n.Type) {
+	switch {
+	case domain.IsProjectType(n.Type):
 		id, err = s.q(ctx).PutProjectNotification(ctx, sqlcgen.PutProjectNotificationParams{
 			UserID: user, ActorID: actor, Type: sqlcgen.NotificationType(n.Type), EntityID: subject,
 		})
-	} else {
+	case n.Type == domain.TypePostLike:
+		id, err = s.q(ctx).PutPostLikeNotification(ctx, sqlcgen.PutPostLikeNotificationParams{UserID: user, ActorID: actor, EntityID: subject})
+	case n.Type == domain.TypePostComment:
+		id, err = s.q(ctx).PutPostCommentNotification(ctx, sqlcgen.PutPostCommentNotificationParams{UserID: user, ActorID: actor, EntityID: subject})
+	default:
 		id, err = s.q(ctx).PutNotification(ctx, sqlcgen.PutNotificationParams{
 			UserID: user, ActorID: actor, Type: sqlcgen.NotificationType(n.Type), EntityID: subject,
 		})
@@ -63,6 +68,25 @@ func (s *Store) Put(ctx context.Context, n domain.Notification) (string, error) 
 		return "", fmt.Errorf("store notification: %w", err)
 	}
 	return id.String(), nil
+}
+
+// PostUnliked hands the notification over or deletes it; nothing for IDs that are not UUIDs.
+func (s *Store) PostUnliked(ctx context.Context, postID, recipientID, likerID string) (bool, error) {
+	post, ok1 := parseUUID(postID)
+	user, ok2 := parseUUID(recipientID)
+	liker, ok3 := parseUUID(likerID)
+	if !ok1 || !ok2 || !ok3 {
+		return false, nil
+	}
+	q := s.q(ctx)
+	if _, err := q.HandOverPostLikeNotification(ctx, sqlcgen.HandOverPostLikeNotificationParams{EntityID: post, UserID: user, LikerID: liker}); err != nil {
+		return false, fmt.Errorf("hand over like notification: %w", err)
+	}
+	n, err := q.DeleteLonelyPostLikeNotification(ctx, sqlcgen.DeleteLonelyPostLikeNotificationParams{EntityID: post, UserID: user})
+	if err != nil {
+		return false, fmt.Errorf("delete like notification: %w", err)
+	}
+	return n > 0, nil
 }
 
 // DeleteBySubject deletes nothing for a subject that is not a UUID.
@@ -174,6 +198,10 @@ func item(recipientID string, r sqlcgen.ListNotificationsRow) domain.Item {
 			CreatedAt: r.CreatedAt.Time, ReadAt: timePtr(r.ReadAt),
 		},
 		RequestPending: &pending,
+	}
+	if it.Type == domain.TypePostLike {
+		others := int(r.OthersCount)
+		it.OthersCount = &others
 	}
 	if r.ActorID.Valid {
 		it.ActorID = r.ActorID.String()

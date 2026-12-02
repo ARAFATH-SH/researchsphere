@@ -28,6 +28,8 @@ const (
 	NotificationTypeProjectMemberRoleChanged    NotificationType = "project_member_role_changed"
 	NotificationTypeProjectMemberRemoved        NotificationType = "project_member_removed"
 	NotificationTypeProjectOwnershipTransferred NotificationType = "project_ownership_transferred"
+	NotificationTypePostRemoved                 NotificationType = "post_removed"
+	NotificationTypeCommentRemoved              NotificationType = "comment_removed"
 )
 
 func (e *NotificationType) Scan(src interface{}) error {

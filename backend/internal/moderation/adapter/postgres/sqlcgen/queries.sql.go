@@ -45,38 +45,47 @@ func (q *Queries) CountActions(ctx context.Context, userID pgtype.UUID) (int64, 
 
 const findAction = `-- name: FindAction :one
 SELECT a.id, a.user_id, a.admin_id, a.action, a.reason, a.note, a.report_id, a.warning_id,
-       a.restriction_id, a.ends_at, a.created_at, ap.full_name AS admin_name, w.acknowledged_at,
+       a.restriction_id, a.ends_at, a.content_id, a.created_at, ap.full_name AS admin_name, w.acknowledged_at,
        r.lifted_at, mr.id AS linked_report_id, mr.reason AS report_reason,
-       mr.outcome AS report_outcome, mr.created_at AS report_created_at
+       mr.outcome AS report_outcome, mr.created_at AS report_created_at,
+       pr.id AS post_report_id, pr.reason AS post_report_reason,
+       pr.outcome AS post_report_outcome, pr.created_at AS post_report_created_at
 FROM moderation_actions a
 LEFT JOIN profiles ap ON ap.user_id = a.admin_id
 LEFT JOIN account_warnings w ON w.id = a.warning_id
 LEFT JOIN account_restrictions r ON r.id = a.restriction_id
-LEFT JOIN message_reports mr ON mr.id = a.report_id
+LEFT JOIN message_reports mr ON mr.id = a.report_id AND a.action NOT IN ('post_removed', 'comment_removed')
+LEFT JOIN post_reports pr ON pr.id = a.report_id AND a.action IN ('post_removed', 'comment_removed')
 WHERE a.id = $1
 `
 
 type FindActionRow struct {
-	ID              pgtype.UUID
-	UserID          pgtype.UUID
-	AdminID         pgtype.UUID
-	Action          string
-	Reason          string
-	Note            pgtype.Text
-	ReportID        pgtype.UUID
-	WarningID       pgtype.UUID
-	RestrictionID   pgtype.UUID
-	EndsAt          pgtype.Timestamptz
-	CreatedAt       pgtype.Timestamptz
-	AdminName       pgtype.Text
-	AcknowledgedAt  pgtype.Timestamptz
-	LiftedAt        pgtype.Timestamptz
-	LinkedReportID  pgtype.UUID
-	ReportReason    pgtype.Text
-	ReportOutcome   pgtype.Text
-	ReportCreatedAt pgtype.Timestamptz
+	ID                  pgtype.UUID
+	UserID              pgtype.UUID
+	AdminID             pgtype.UUID
+	Action              string
+	Reason              string
+	Note                pgtype.Text
+	ReportID            pgtype.UUID
+	WarningID           pgtype.UUID
+	RestrictionID       pgtype.UUID
+	EndsAt              pgtype.Timestamptz
+	ContentID           pgtype.UUID
+	CreatedAt           pgtype.Timestamptz
+	AdminName           pgtype.Text
+	AcknowledgedAt      pgtype.Timestamptz
+	LiftedAt            pgtype.Timestamptz
+	LinkedReportID      pgtype.UUID
+	ReportReason        pgtype.Text
+	ReportOutcome       pgtype.Text
+	ReportCreatedAt     pgtype.Timestamptz
+	PostReportID        pgtype.UUID
+	PostReportReason    pgtype.Text
+	PostReportOutcome   pgtype.Text
+	PostReportCreatedAt pgtype.Timestamptz
 }
 
+// A removal's report is a post report (FR-15.2); any other action's is a message report.
 func (q *Queries) FindAction(ctx context.Context, id pgtype.UUID) (FindActionRow, error) {
 	row := q.db.QueryRow(ctx, findAction, id)
 	var i FindActionRow
@@ -91,6 +100,7 @@ func (q *Queries) FindAction(ctx context.Context, id pgtype.UUID) (FindActionRow
 		&i.WarningID,
 		&i.RestrictionID,
 		&i.EndsAt,
+		&i.ContentID,
 		&i.CreatedAt,
 		&i.AdminName,
 		&i.AcknowledgedAt,
@@ -99,6 +109,10 @@ func (q *Queries) FindAction(ctx context.Context, id pgtype.UUID) (FindActionRow
 		&i.ReportReason,
 		&i.ReportOutcome,
 		&i.ReportCreatedAt,
+		&i.PostReportID,
+		&i.PostReportReason,
+		&i.PostReportOutcome,
+		&i.PostReportCreatedAt,
 	)
 	return i, err
 }
@@ -209,9 +223,9 @@ func (q *Queries) HasActiveRestriction(ctx context.Context, arg HasActiveRestric
 }
 
 const insertAction = `-- name: InsertAction :one
-INSERT INTO moderation_actions (user_id, admin_id, action, reason, note, report_id, warning_id, restriction_id, ends_at)
+INSERT INTO moderation_actions (user_id, admin_id, action, reason, note, report_id, warning_id, restriction_id, ends_at, content_id)
 VALUES ($1, $2, $3, $4, $5, $6,
-        $7, $8, $9)
+        $7, $8, $9, $10)
 RETURNING id
 `
 
@@ -225,6 +239,7 @@ type InsertActionParams struct {
 	WarningID     pgtype.UUID
 	RestrictionID pgtype.UUID
 	EndsAt        pgtype.Timestamptz
+	ContentID     pgtype.UUID
 }
 
 func (q *Queries) InsertAction(ctx context.Context, arg InsertActionParams) (pgtype.UUID, error) {
@@ -238,6 +253,7 @@ func (q *Queries) InsertAction(ctx context.Context, arg InsertActionParams) (pgt
 		arg.WarningID,
 		arg.RestrictionID,
 		arg.EndsAt,
+		arg.ContentID,
 	)
 	var id pgtype.UUID
 	err := row.Scan(&id)
@@ -310,14 +326,17 @@ func (q *Queries) LiftRestriction(ctx context.Context, arg LiftRestrictionParams
 
 const listActions = `-- name: ListActions :many
 SELECT a.id, a.user_id, a.admin_id, a.action, a.reason, a.note, a.report_id, a.warning_id,
-       a.restriction_id, a.ends_at, a.created_at, ap.full_name AS admin_name, w.acknowledged_at,
+       a.restriction_id, a.ends_at, a.content_id, a.created_at, ap.full_name AS admin_name, w.acknowledged_at,
        r.lifted_at, mr.id AS linked_report_id, mr.reason AS report_reason,
-       mr.outcome AS report_outcome, mr.created_at AS report_created_at
+       mr.outcome AS report_outcome, mr.created_at AS report_created_at,
+       pr.id AS post_report_id, pr.reason AS post_report_reason,
+       pr.outcome AS post_report_outcome, pr.created_at AS post_report_created_at
 FROM moderation_actions a
 LEFT JOIN profiles ap ON ap.user_id = a.admin_id
 LEFT JOIN account_warnings w ON w.id = a.warning_id
 LEFT JOIN account_restrictions r ON r.id = a.restriction_id
-LEFT JOIN message_reports mr ON mr.id = a.report_id
+LEFT JOIN message_reports mr ON mr.id = a.report_id AND a.action NOT IN ('post_removed', 'comment_removed')
+LEFT JOIN post_reports pr ON pr.id = a.report_id AND a.action IN ('post_removed', 'comment_removed')
 WHERE a.user_id = $1
 ORDER BY a.created_at DESC, a.id DESC
 LIMIT $3 OFFSET $2
@@ -330,27 +349,33 @@ type ListActionsParams struct {
 }
 
 type ListActionsRow struct {
-	ID              pgtype.UUID
-	UserID          pgtype.UUID
-	AdminID         pgtype.UUID
-	Action          string
-	Reason          string
-	Note            pgtype.Text
-	ReportID        pgtype.UUID
-	WarningID       pgtype.UUID
-	RestrictionID   pgtype.UUID
-	EndsAt          pgtype.Timestamptz
-	CreatedAt       pgtype.Timestamptz
-	AdminName       pgtype.Text
-	AcknowledgedAt  pgtype.Timestamptz
-	LiftedAt        pgtype.Timestamptz
-	LinkedReportID  pgtype.UUID
-	ReportReason    pgtype.Text
-	ReportOutcome   pgtype.Text
-	ReportCreatedAt pgtype.Timestamptz
+	ID                  pgtype.UUID
+	UserID              pgtype.UUID
+	AdminID             pgtype.UUID
+	Action              string
+	Reason              string
+	Note                pgtype.Text
+	ReportID            pgtype.UUID
+	WarningID           pgtype.UUID
+	RestrictionID       pgtype.UUID
+	EndsAt              pgtype.Timestamptz
+	ContentID           pgtype.UUID
+	CreatedAt           pgtype.Timestamptz
+	AdminName           pgtype.Text
+	AcknowledgedAt      pgtype.Timestamptz
+	LiftedAt            pgtype.Timestamptz
+	LinkedReportID      pgtype.UUID
+	ReportReason        pgtype.Text
+	ReportOutcome       pgtype.Text
+	ReportCreatedAt     pgtype.Timestamptz
+	PostReportID        pgtype.UUID
+	PostReportReason    pgtype.Text
+	PostReportOutcome   pgtype.Text
+	PostReportCreatedAt pgtype.Timestamptz
 }
 
 // moderation_actions_user_idx serves the order; the id breaks ties so pages never overlap.
+// A removal's report is a post report (FR-15.2); any other action's is a message report.
 func (q *Queries) ListActions(ctx context.Context, arg ListActionsParams) ([]ListActionsRow, error) {
 	rows, err := q.db.Query(ctx, listActions, arg.UserID, arg.Off, arg.Lim)
 	if err != nil {
@@ -371,6 +396,7 @@ func (q *Queries) ListActions(ctx context.Context, arg ListActionsParams) ([]Lis
 			&i.WarningID,
 			&i.RestrictionID,
 			&i.EndsAt,
+			&i.ContentID,
 			&i.CreatedAt,
 			&i.AdminName,
 			&i.AcknowledgedAt,
@@ -379,6 +405,10 @@ func (q *Queries) ListActions(ctx context.Context, arg ListActionsParams) ([]Lis
 			&i.ReportReason,
 			&i.ReportOutcome,
 			&i.ReportCreatedAt,
+			&i.PostReportID,
+			&i.PostReportReason,
+			&i.PostReportOutcome,
+			&i.PostReportCreatedAt,
 		); err != nil {
 			return nil, err
 		}

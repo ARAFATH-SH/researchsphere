@@ -38,6 +38,7 @@ type memStore struct {
 	sources    map[string]domain.ProfileSource
 	projects   map[string]domain.ProjectSource
 	venues     map[string]domain.VenueSource // a live venue; a removed one is absent
+	posts      map[string]string             // a live post's text; a deleted or removed one is absent
 	staleCalls []string
 	staleLeft  int // owners QueueStale still has to queue
 	queueAll   []bool
@@ -47,7 +48,7 @@ type memStore struct {
 
 func newMemStore() *memStore {
 	return &memStore{jobs: map[string]*fakeJob{}, embeddings: map[string]domain.Embedding{}, abstracts: map[string]domain.Embedding{}, sources: map[string]domain.ProfileSource{},
-		projects: map[string]domain.ProjectSource{}, venues: map[string]domain.VenueSource{}}
+		projects: map[string]domain.ProjectSource{}, venues: map[string]domain.VenueSource{}, posts: map[string]string{}}
 }
 
 func (s *memStore) enqueue(id string) {
@@ -145,6 +146,16 @@ func (s *memStore) VenueSource(_ context.Context, id string) (domain.VenueSource
 		return domain.VenueSource{}, domain.ErrNotFound
 	}
 	return src, nil
+}
+
+func (s *memStore) PostBody(_ context.Context, id string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	body, ok := s.posts[id]
+	if !ok {
+		return "", domain.ErrNotFound
+	}
+	return body, nil
 }
 
 // table is where an owner type's embeddings are kept.
@@ -386,6 +397,33 @@ func TestWorkerEmbedsAQueuedVenue(t *testing.T) {
 	e.w.Tick(t.Context())
 	if _, ok := e.store.embeddings["v1"]; ok || len(e.store.jobs) != 0 {
 		t.Errorf("removed venue: embedding kept %v, jobs %+v", ok, e.store.jobs)
+	}
+}
+
+// AI-1.3, AI-5.3: a post job embeds the post's text with the post hash; a post deleted or
+// removed (no longer a source) loses its embedding and its job.
+func TestWorkerEmbedsAQueuedPost(t *testing.T) {
+	e := newWorkerEnv(t)
+	e.store.posts["p1"] = "New preprint on\n\ngraph   learning"
+	e.store.enqueueOwner(domain.OwnerPost, "p1")
+	e.w.Tick(t.Context())
+	got, ok := e.store.embeddings["p1"]
+	if !ok {
+		t.Fatal("no embedding stored")
+	}
+	want := "New preprint on graph learning"
+	if got.OwnerType != domain.OwnerPost || got.ContentHash != PostContentHash(want) || e.ai.texts[0] != want {
+		t.Errorf("embedding = %+v, text sent %q", got, e.ai.texts[0])
+	}
+	if PostContentHash("x") == VenueContentHash("x") || PostContentHash("x") == ContentHash("x") {
+		t.Error("the post hash must differ from the other hashes")
+	}
+
+	delete(e.store.posts, "p1")
+	e.store.enqueueOwner(domain.OwnerPost, "p1")
+	e.w.Tick(t.Context())
+	if _, ok := e.store.embeddings["p1"]; ok || len(e.store.jobs) != 0 {
+		t.Errorf("deleted post: embedding kept %v, jobs %+v", ok, e.store.jobs)
 	}
 }
 

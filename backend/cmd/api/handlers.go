@@ -320,6 +320,33 @@ var platformGuards = map[string]authz.Action{
 	"DELETE /api/v1/blocks/{userId}": authz.ActAsMember,
 	"GET /api/v1/blocks":             authz.ViewContent,
 
+	// The feed (FR-8): posting, editing, deleting, liking, commenting and reporting are the
+	// row "Edit own profile, connect, post, like, comment"; reading the feed, a post, its
+	// comments, a user's posts and post search (AI-5.3) are the row "View profiles, search,
+	// feed, ...". The usecase then applies who may see what (connections only) and who may
+	// change what (the author; a comment also the post's author).
+	"POST /api/v1/posts":                                       authz.ActAsMember,
+	"GET /api/v1/posts/{postId}":                               authz.ViewContent,
+	"PATCH /api/v1/posts/{postId}":                             authz.ActAsMember,
+	"DELETE /api/v1/posts/{postId}":                            authz.ActAsMember,
+	"GET /api/v1/feed":                                         authz.ViewContent,
+	"GET /api/v1/users/{userId}/posts":                         authz.ViewContent,
+	"PUT /api/v1/posts/{postId}/like":                          authz.ActAsMember,
+	"DELETE /api/v1/posts/{postId}/like":                       authz.ActAsMember,
+	"GET /api/v1/posts/{postId}/comments":                      authz.ViewContent,
+	"POST /api/v1/posts/{postId}/comments":                     authz.ActAsMember,
+	"DELETE /api/v1/posts/{postId}/comments/{commentId}":       authz.ActAsMember,
+	"POST /api/v1/posts/{postId}/reports":                      authz.ActAsMember,
+	"POST /api/v1/posts/{postId}/comments/{commentId}/reports": authz.ActAsMember,
+	"GET /api/v1/search/posts":                                 authz.ViewContent,
+	// Reported posts and comments and their removal (FR-15.2): the row "Remove any post or
+	// comment"; an administrator never edits one.
+	"GET /api/v1/admin/post-reports":                     authz.RemoveAnyPostOrComment,
+	"GET /api/v1/admin/post-reports/{reportId}":          authz.RemoveAnyPostOrComment,
+	"POST /api/v1/admin/post-reports/{reportId}/resolve": authz.RemoveAnyPostOrComment,
+	"POST /api/v1/admin/posts/{postId}/removal":          authz.RemoveAnyPostOrComment,
+	"POST /api/v1/admin/comments/{commentId}/removal":    authz.RemoveAnyPostOrComment,
+
 	// Real-time (FR-16.1, FR-16.4): the socket only pushes the user's own events, and typing
 	// and presence follow the rules of the usecase, so both are the row "View ...". Writing
 	// stays on the REST routes above.

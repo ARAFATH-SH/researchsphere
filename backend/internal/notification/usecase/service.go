@@ -26,11 +26,18 @@ type Service struct {
 	store     domain.Store
 	publisher domain.Publisher
 	titles    domain.SubjectTitles
+	reasons   domain.RemovalReasons
 }
 
 type noTitles struct{}
 
 func (noTitles) Titles(context.Context, string, string, []string) (map[string]string, error) {
+	return nil, nil
+}
+
+type noReasons struct{}
+
+func (noReasons) RemovalReasons(context.Context, string, []string) (map[string]string, error) {
 	return nil, nil
 }
 
@@ -54,9 +61,15 @@ func WithSubjectTitles(t domain.SubjectTitles) Option {
 	return func(s *Service) { s.titles = t }
 }
 
+// WithRemovalReasons reads why the recipient's posts and comments were removed from r.
+// Without it no removal notification carries its reason.
+func WithRemovalReasons(r domain.RemovalReasons) Option {
+	return func(s *Service) { s.reasons = r }
+}
+
 // New returns a Service.
 func New(store domain.Store, opts ...Option) *Service {
-	s := &Service{store: store, publisher: nopPublisher{}, titles: noTitles{}}
+	s := &Service{store: store, publisher: nopPublisher{}, titles: noTitles{}, reasons: noReasons{}}
 	for _, o := range opts {
 		o(s)
 	}
@@ -163,6 +176,55 @@ func (s *Service) ProjectInvitationHandled(ctx context.Context, projectID, invit
 	return nil
 }
 
+// PostLiked tells authorID that likerID liked their post (FR-9.7). One notification per
+// post: it names the latest liker, and becomes new and unread again.
+func (s *Service) PostLiked(ctx context.Context, postID, authorID, likerID string) error {
+	return s.put(ctx, domain.Notification{RecipientID: authorID, ActorID: likerID, Type: domain.TypePostLike, SubjectID: postID})
+}
+
+// PostUnliked updates authorID's like notification after likerID took back their like: it
+// names the latest other liker, or goes when nobody else likes the post.
+func (s *Service) PostUnliked(ctx context.Context, postID, authorID, likerID string) error {
+	deleted, err := s.store.PostUnliked(ctx, postID, authorID, likerID)
+	if err != nil {
+		return err
+	}
+	if deleted {
+		s.publisher.UnreadChanged(ctx, authorID)
+	}
+	return nil
+}
+
+// PostCommented tells authorID that commenterID commented on their post (FR-9.3). A further
+// comment by the same person makes the notification new and unread again.
+func (s *Service) PostCommented(ctx context.Context, postID, authorID, commenterID string) error {
+	return s.put(ctx, domain.Notification{RecipientID: authorID, ActorID: commenterID, Type: domain.TypePostComment, SubjectID: postID})
+}
+
+// PostGone takes back the like and comment notifications about a post its author deleted
+// or an administrator removed: their link would lead to a 404.
+func (s *Service) PostGone(ctx context.Context, postID string) error {
+	for _, t := range []domain.Type{domain.TypePostLike, domain.TypePostComment} {
+		recipients, err := s.store.DeleteBySubject(ctx, t, postID)
+		if err != nil {
+			return err
+		}
+		for _, r := range recipients {
+			s.publisher.UnreadChanged(ctx, r)
+		}
+	}
+	return nil
+}
+
+// ContentRemoved tells userID that an administrator removed their post or comment (FR-15.2).
+// A system notification; the list shows the reason.
+func (s *Service) ContentRemoved(ctx context.Context, t domain.Type, contentID, userID string) error {
+	if t != domain.TypePostRemoved && t != domain.TypeCommentRemoved {
+		return fmt.Errorf("notification type %q is not a removal type", t)
+	}
+	return s.put(ctx, domain.Notification{RecipientID: userID, Type: t, SubjectID: contentID})
+}
+
 // ConnectionRequestWithdrawn removes the notification of request requestID after the
 // sender cancelled it or the receiver rejected it, so no stale Accept remains. Nobody is
 // told about a rejection (FR-7.6).
@@ -228,6 +290,9 @@ func (s *Service) List(ctx context.Context, recipientID, cursor string, limitPar
 	if err := s.withSubjects(ctx, recipientID, items); err != nil {
 		return domain.Page{}, err
 	}
+	if err := s.withReasons(ctx, recipientID, items); err != nil {
+		return domain.Page{}, err
+	}
 	return domain.Page{Items: items, NextCursor: next}, nil
 }
 
@@ -251,6 +316,29 @@ func (s *Service) withSubjects(ctx context.Context, recipientID string, items []
 			if title, ok := titles[items[i].SubjectID]; ok && spec.ShowsSubject && spec.SubjectKind == kind {
 				items[i].Subject = &domain.Subject{Kind: kind, ID: items[i].SubjectID, Title: title}
 			}
+		}
+	}
+	return nil
+}
+
+// withReasons gives each removal notification its reason, asking once for the whole page.
+func (s *Service) withReasons(ctx context.Context, recipientID string, items []domain.Item) error {
+	var ids []string
+	for _, it := range items {
+		if domain.Registry[it.Type].ShowsReason && !slices.Contains(ids, it.SubjectID) {
+			ids = append(ids, it.SubjectID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	reasons, err := s.reasons.RemovalReasons(ctx, recipientID, ids)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if r, ok := reasons[items[i].SubjectID]; ok && domain.Registry[items[i].Type].ShowsReason {
+			items[i].Reason = &r
 		}
 	}
 	return nil
@@ -281,6 +369,9 @@ func (s *Service) Get(ctx context.Context, recipientID, id string) (domain.Item,
 	}
 	one := []domain.Item{it}
 	if err := s.withSubjects(ctx, recipientID, one); err != nil {
+		return domain.Item{}, err
+	}
+	if err := s.withReasons(ctx, recipientID, one); err != nil {
 		return domain.Item{}, err
 	}
 	return one[0], nil

@@ -166,6 +166,109 @@ func (q *Queries) CancelRequest(ctx context.Context, arg CancelRequestParams) (p
 	return receiver_id, err
 }
 
+const commentCards = `-- name: CommentCards :many
+SELECT c.id, c.post_id, c.author_id, c.body, c.created_at,
+       coalesce(cp.full_name, '')::text AS author_name, cp.headline AS author_headline,
+       cp.institution AS author_institution, cp.photo_file_id AS author_photo,
+       (c.author_id = $1::uuid OR p.author_id = $1::uuid)::boolean AS can_delete
+FROM post_comments c
+JOIN posts p ON p.id = c.post_id
+JOIN users cu ON cu.id = c.author_id
+LEFT JOIN profiles cp ON cp.user_id = c.author_id
+WHERE c.post_id = $2
+  AND c.deleted_at IS NULL AND c.removed_at IS NULL
+  AND cu.email_verified_at IS NOT NULL AND (cu.suspended_at IS NULL OR cu.suspended_until <= now())
+  AND NOT EXISTS (SELECT 1 FROM blocks b
+                  WHERE (b.blocker_id = c.author_id AND b.blocked_id = $1::uuid)
+                     OR (b.blocker_id = $1::uuid AND b.blocked_id = c.author_id))
+  AND (NOT $3::boolean OR (c.created_at, c.id) > ($4::timestamptz, $5::uuid))
+  AND (NOT $6::boolean OR c.id = $7::uuid)
+ORDER BY c.created_at, c.id
+LIMIT $8
+`
+
+type CommentCardsParams struct {
+	ViewerID  pgtype.UUID
+	PostID    pgtype.UUID
+	HasCursor bool
+	CursorAt  pgtype.Timestamptz
+	CursorID  pgtype.UUID
+	HasID     bool
+	OnlyID    pgtype.UUID
+	Lim       int32
+}
+
+type CommentCardsRow struct {
+	ID                pgtype.UUID
+	PostID            pgtype.UUID
+	AuthorID          pgtype.UUID
+	Body              string
+	CreatedAt         pgtype.Timestamptz
+	AuthorName        string
+	AuthorHeadline    pgtype.Text
+	AuthorInstitution pgtype.Text
+	AuthorPhoto       pgtype.UUID
+	CanDelete         bool
+}
+
+// A post's comments the viewer sees (FR-8.4), oldest first, after the cursor; with only_id,
+// just that one. The caller has checked that the viewer may see the post.
+func (q *Queries) CommentCards(ctx context.Context, arg CommentCardsParams) ([]CommentCardsRow, error) {
+	rows, err := q.db.Query(ctx, commentCards,
+		arg.ViewerID,
+		arg.PostID,
+		arg.HasCursor,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.HasID,
+		arg.OnlyID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CommentCardsRow
+	for rows.Next() {
+		var i CommentCardsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PostID,
+			&i.AuthorID,
+			&i.Body,
+			&i.CreatedAt,
+			&i.AuthorName,
+			&i.AuthorHeadline,
+			&i.AuthorInstitution,
+			&i.AuthorPhoto,
+			&i.CanDelete,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const commentForRemoval = `-- name: CommentForRemoval :one
+SELECT author_id, (removed_at IS NOT NULL)::boolean AS removed FROM post_comments WHERE id = $1 AND deleted_at IS NULL
+`
+
+type CommentForRemovalRow struct {
+	AuthorID pgtype.UUID
+	Removed  bool
+}
+
+func (q *Queries) CommentForRemoval(ctx context.Context, id pgtype.UUID) (CommentForRemovalRow, error) {
+	row := q.db.QueryRow(ctx, commentForRemoval, id)
+	var i CommentForRemovalRow
+	err := row.Scan(&i.AuthorID, &i.Removed)
+	return i, err
+}
+
 const countBlocks = `-- name: CountBlocks :one
 SELECT count(*)
 FROM blocks b
@@ -202,6 +305,17 @@ func (q *Queries) CountConnections(ctx context.Context, arg CountConnectionsPara
 	return count, err
 }
 
+const countPostReports = `-- name: CountPostReports :one
+SELECT count(*) FROM post_reports WHERE (resolved_at IS NOT NULL) = $1::boolean
+`
+
+func (q *Queries) CountPostReports(ctx context.Context, resolved bool) (int64, error) {
+	row := q.db.QueryRow(ctx, countPostReports, resolved)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countReceived = `-- name: CountReceived :one
 SELECT count(*)
 FROM connections c
@@ -212,6 +326,34 @@ WHERE c.receiver_id = $1 AND c.status = 'pending'
 
 func (q *Queries) CountReceived(ctx context.Context, userID pgtype.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, countReceived, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countSearchPosts = `-- name: CountSearchPosts :one
+SELECT count(*)
+FROM posts p
+JOIN users a ON a.id = p.author_id
+WHERE p.body ILIKE $1::text
+  AND p.deleted_at IS NULL AND p.removed_at IS NULL
+  AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
+  AND (p.author_id = $2::uuid
+       OR EXISTS (SELECT 1 FROM connections c WHERE c.status = 'accepted'
+                  AND ((c.requester_id = p.author_id AND c.receiver_id = $2::uuid)
+                       OR (c.requester_id = $2::uuid AND c.receiver_id = p.author_id))))
+  AND NOT EXISTS (SELECT 1 FROM blocks b
+                  WHERE (b.blocker_id = p.author_id AND b.blocked_id = $2::uuid)
+                     OR (b.blocker_id = $2::uuid AND b.blocked_id = p.author_id))
+`
+
+type CountSearchPostsParams struct {
+	Pattern  string
+	ViewerID pgtype.UUID
+}
+
+func (q *Queries) CountSearchPosts(ctx context.Context, arg CountSearchPostsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countSearchPosts, arg.Pattern, arg.ViewerID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -259,6 +401,79 @@ func (q *Queries) CreateRequest(ctx context.Context, arg CreateRequestParams) (C
 	var i CreateRequestRow
 	err := row.Scan(&i.ID, &i.CreatedAt)
 	return i, err
+}
+
+const deleteLike = `-- name: DeleteLike :execrows
+DELETE FROM post_likes WHERE post_id = $1 AND user_id = $2
+`
+
+type DeleteLikeParams struct {
+	PostID pgtype.UUID
+	UserID pgtype.UUID
+}
+
+func (q *Queries) DeleteLike(ctx context.Context, arg DeleteLikeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteLike, arg.PostID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const feedPostIDs = `-- name: FeedPostIDs :many
+SELECT p.id
+FROM posts p
+JOIN users a ON a.id = p.author_id
+WHERE p.author_id IN (
+          SELECT $1::uuid
+          UNION ALL
+          SELECT CASE WHEN c.requester_id = $1::uuid THEN c.receiver_id ELSE c.requester_id END
+          FROM connections c
+          WHERE (c.requester_id = $1::uuid OR c.receiver_id = $1::uuid) AND c.status = 'accepted')
+  AND p.deleted_at IS NULL AND p.removed_at IS NULL
+  AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
+  AND NOT EXISTS (SELECT 1 FROM blocks b
+                  WHERE (b.blocker_id = p.author_id AND b.blocked_id = $1::uuid)
+                     OR (b.blocker_id = $1::uuid AND b.blocked_id = p.author_id))
+  AND (NOT $2::boolean OR (p.created_at, p.id) < ($3::timestamptz, $4::uuid))
+ORDER BY p.created_at DESC, p.id DESC
+LIMIT $5
+`
+
+type FeedPostIDsParams struct {
+	ViewerID  pgtype.UUID
+	HasCursor bool
+	CursorAt  pgtype.Timestamptz
+	CursorID  pgtype.UUID
+	Lim       int32
+}
+
+// The viewer's feed (FR-8.2): visible posts by the viewer and their connections, newest
+// first, after the cursor. posts_author_idx serves each author.
+func (q *Queries) FeedPostIDs(ctx context.Context, arg FeedPostIDsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, feedPostIDs,
+		arg.ViewerID,
+		arg.HasCursor,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const findLiveLink = `-- name: FindLiveLink :one
@@ -319,6 +534,99 @@ func (q *Queries) FindPerson(ctx context.Context, id pgtype.UUID) (FindPersonRow
 		&i.Institution,
 		&i.PhotoFileID,
 	)
+	return i, err
+}
+
+const insertComment = `-- name: InsertComment :one
+INSERT INTO post_comments (post_id, author_id, body) VALUES ($1, $2, $3)
+RETURNING id
+`
+
+type InsertCommentParams struct {
+	PostID   pgtype.UUID
+	AuthorID pgtype.UUID
+	Body     string
+}
+
+func (q *Queries) InsertComment(ctx context.Context, arg InsertCommentParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, insertComment, arg.PostID, arg.AuthorID, arg.Body)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertLike = `-- name: InsertLike :execrows
+INSERT INTO post_likes (post_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
+`
+
+type InsertLikeParams struct {
+	PostID pgtype.UUID
+	UserID pgtype.UUID
+}
+
+func (q *Queries) InsertLike(ctx context.Context, arg InsertLikeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertLike, arg.PostID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertPost = `-- name: InsertPost :one
+INSERT INTO posts (author_id, body, publication_id, project_id)
+VALUES ($1, $2, $3, $4)
+RETURNING id
+`
+
+type InsertPostParams struct {
+	AuthorID      pgtype.UUID
+	Body          string
+	PublicationID pgtype.UUID
+	ProjectID     pgtype.UUID
+}
+
+func (q *Queries) InsertPost(ctx context.Context, arg InsertPostParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, insertPost,
+		arg.AuthorID,
+		arg.Body,
+		arg.PublicationID,
+		arg.ProjectID,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertPostReport = `-- name: InsertPostReport :one
+INSERT INTO post_reports (post_id, comment_id, reporter_id, reason, details)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, created_at
+`
+
+type InsertPostReportParams struct {
+	PostID     pgtype.UUID
+	CommentID  pgtype.UUID
+	ReporterID pgtype.UUID
+	Reason     string
+	Details    pgtype.Text
+}
+
+type InsertPostReportRow struct {
+	ID        pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+// post_reports_open_uq refuses a second open report of the same item by the same reporter.
+func (q *Queries) InsertPostReport(ctx context.Context, arg InsertPostReportParams) (InsertPostReportRow, error) {
+	row := q.db.QueryRow(ctx, insertPostReport,
+		arg.PostID,
+		arg.CommentID,
+		arg.ReporterID,
+		arg.Reason,
+		arg.Details,
+	)
+	var i InsertPostReportRow
+	err := row.Scan(&i.ID, &i.CreatedAt)
 	return i, err
 }
 
@@ -604,6 +912,122 @@ func (q *Queries) ListSent(ctx context.Context, arg ListSentParams) ([]ListSentR
 	return items, nil
 }
 
+const lockComment = `-- name: LockComment :one
+SELECT c.id, c.post_id, c.author_id, p.author_id AS post_author_id
+FROM post_comments c
+JOIN posts p ON p.id = c.post_id
+WHERE c.id = $1 AND c.post_id = $2
+  AND c.deleted_at IS NULL AND c.removed_at IS NULL
+  AND p.deleted_at IS NULL AND p.removed_at IS NULL
+FOR UPDATE OF c
+`
+
+type LockCommentParams struct {
+	ID     pgtype.UUID
+	PostID pgtype.UUID
+}
+
+type LockCommentRow struct {
+	ID           pgtype.UUID
+	PostID       pgtype.UUID
+	AuthorID     pgtype.UUID
+	PostAuthorID pgtype.UUID
+}
+
+// A live comment of a live post, and the post's author, for a delete.
+func (q *Queries) LockComment(ctx context.Context, arg LockCommentParams) (LockCommentRow, error) {
+	row := q.db.QueryRow(ctx, lockComment, arg.ID, arg.PostID)
+	var i LockCommentRow
+	err := row.Scan(
+		&i.ID,
+		&i.PostID,
+		&i.AuthorID,
+		&i.PostAuthorID,
+	)
+	return i, err
+}
+
+const lockMembership = `-- name: LockMembership :one
+SELECT project_id FROM project_members
+WHERE user_id = $1 AND project_id = $2
+FOR SHARE
+`
+
+type LockMembershipParams struct {
+	UserID    pgtype.UUID
+	ProjectID pgtype.UUID
+}
+
+// The author's membership of the project, FOR SHARE, for the same reason.
+func (q *Queries) LockMembership(ctx context.Context, arg LockMembershipParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockMembership, arg.UserID, arg.ProjectID)
+	var project_id pgtype.UUID
+	err := row.Scan(&project_id)
+	return project_id, err
+}
+
+const lockOwnPost = `-- name: LockOwnPost :one
+SELECT id, author_id, body, publication_id, project_id
+FROM posts
+WHERE id = $1 AND author_id = $2 AND deleted_at IS NULL AND removed_at IS NULL
+FOR UPDATE
+`
+
+type LockOwnPostParams struct {
+	ID       pgtype.UUID
+	AuthorID pgtype.UUID
+}
+
+type LockOwnPostRow struct {
+	ID            pgtype.UUID
+	AuthorID      pgtype.UUID
+	Body          string
+	PublicationID pgtype.UUID
+	ProjectID     pgtype.UUID
+}
+
+func (q *Queries) LockOwnPost(ctx context.Context, arg LockOwnPostParams) (LockOwnPostRow, error) {
+	row := q.db.QueryRow(ctx, lockOwnPost, arg.ID, arg.AuthorID)
+	var i LockOwnPostRow
+	err := row.Scan(
+		&i.ID,
+		&i.AuthorID,
+		&i.Body,
+		&i.PublicationID,
+		&i.ProjectID,
+	)
+	return i, err
+}
+
+const lockOwnedPublication = `-- name: LockOwnedPublication :one
+
+SELECT publication_id FROM user_publications
+WHERE user_id = $1 AND publication_id = $2 AND confirmed_at IS NOT NULL
+FOR SHARE
+`
+
+type LockOwnedPublicationParams struct {
+	UserID        pgtype.UUID
+	PublicationID pgtype.UUID
+}
+
+// ---------------------------------------------------------------------------
+// The feed (FR-8.1 to FR-8.6), post reports and removals (FR-15.2) and post search (AI-5.3);
+// slice 27, migration 000043. One visibility rule everywhere (docs/decisions.md, 2026-12-02):
+// a post p by author a is seen by viewer_id when it is neither deleted nor removed, the
+// author is verified and not suspended now (a timed suspension counts until it ends), the
+// viewer is the author or one of the author's connections, and neither has blocked the
+// other. Each query below repeats that rule; keep them alike.
+// ---------------------------------------------------------------------------
+// The author's confirmed link to the publication, FOR SHARE: unlinking it waits until the
+// post is stored, and then its trigger drops the post's link (000043).
+func (q *Queries) LockOwnedPublication(ctx context.Context, arg LockOwnedPublicationParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockOwnedPublication, arg.UserID, arg.PublicationID)
+	var publication_id pgtype.UUID
+	err := row.Scan(&publication_id)
+	return publication_id, err
+}
+
 const lockPair = `-- name: LockPair :exec
 SELECT pg_advisory_xact_lock(hashtextextended(LEAST($1::uuid, $2::uuid)::text || GREATEST($1::uuid, $2::uuid)::text, 0))
 `
@@ -622,6 +1046,340 @@ func (q *Queries) LockPair(ctx context.Context, arg LockPairParams) error {
 	return err
 }
 
+const lockPostReport = `-- name: LockPostReport :one
+SELECT id, post_id, comment_id, resolved_at FROM post_reports WHERE id = $1 FOR UPDATE
+`
+
+type LockPostReportRow struct {
+	ID         pgtype.UUID
+	PostID     pgtype.UUID
+	CommentID  pgtype.UUID
+	ResolvedAt pgtype.Timestamptz
+}
+
+func (q *Queries) LockPostReport(ctx context.Context, id pgtype.UUID) (LockPostReportRow, error) {
+	row := q.db.QueryRow(ctx, lockPostReport, id)
+	var i LockPostReportRow
+	err := row.Scan(
+		&i.ID,
+		&i.PostID,
+		&i.CommentID,
+		&i.ResolvedAt,
+	)
+	return i, err
+}
+
+const postCards = `-- name: PostCards :many
+SELECT p.id, p.author_id, p.body, p.created_at, p.edited_at,
+       coalesce(ap.full_name, '')::text AS author_name, ap.headline AS author_headline,
+       ap.institution AS author_institution, ap.photo_file_id AS author_photo,
+       (CASE WHEN p.publication_id IS NOT NULL THEN 'publication'
+             WHEN p.project_id IS NOT NULL THEN 'project' ELSE '' END)::text AS link_kind,
+       coalesce(p.publication_id, p.project_id) AS link_id,
+       coalesce(CASE
+           WHEN p.publication_id IS NOT NULL THEN
+               (SELECT pub.title FROM publications pub WHERE pub.id = p.publication_id)
+           WHEN p.project_id IS NOT NULL THEN
+               (SELECT pr.title FROM projects pr
+                JOIN project_members o ON o.project_id = pr.id AND o.role = 'owner'
+                JOIN users ou ON ou.id = o.user_id
+                WHERE pr.id = p.project_id
+                  AND (EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = pr.id AND m.user_id = $1::uuid)
+                       OR (pr.status <> 'archived' AND ou.email_verified_at IS NOT NULL
+                           AND (ou.suspended_at IS NULL OR ou.suspended_until <= now())
+                           AND NOT EXISTS (SELECT 1 FROM blocks x WHERE x.blocker_id = o.user_id AND x.blocked_id = $1::uuid))))
+       END, '')::text AS link_title,
+       (SELECT count(*) FROM post_likes l JOIN users lu ON lu.id = l.user_id
+        WHERE l.post_id = p.id AND (lu.suspended_at IS NULL OR lu.suspended_until <= now()))::int AS like_count,
+       EXISTS (SELECT 1 FROM post_likes l WHERE l.post_id = p.id AND l.user_id = $1::uuid)::boolean AS liked_by_me,
+       (SELECT count(*) FROM post_comments c JOIN users cu ON cu.id = c.author_id
+        WHERE c.post_id = p.id AND c.deleted_at IS NULL AND c.removed_at IS NULL
+          AND cu.email_verified_at IS NOT NULL AND (cu.suspended_at IS NULL OR cu.suspended_until <= now())
+          AND NOT EXISTS (SELECT 1 FROM blocks b
+                          WHERE (b.blocker_id = c.author_id AND b.blocked_id = $1::uuid)
+                             OR (b.blocker_id = $1::uuid AND b.blocked_id = c.author_id)))::int AS comment_count
+FROM posts p
+JOIN users a ON a.id = p.author_id
+LEFT JOIN profiles ap ON ap.user_id = p.author_id
+WHERE p.id = ANY ($2::uuid[])
+  AND p.deleted_at IS NULL AND p.removed_at IS NULL
+  AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
+  AND (p.author_id = $1::uuid
+       OR EXISTS (SELECT 1 FROM connections c WHERE c.status = 'accepted'
+                  AND ((c.requester_id = p.author_id AND c.receiver_id = $1::uuid)
+                       OR (c.requester_id = $1::uuid AND c.receiver_id = p.author_id))))
+  AND NOT EXISTS (SELECT 1 FROM blocks b
+                  WHERE (b.blocker_id = p.author_id AND b.blocked_id = $1::uuid)
+                     OR (b.blocker_id = $1::uuid AND b.blocked_id = p.author_id))
+`
+
+type PostCardsParams struct {
+	ViewerID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+type PostCardsRow struct {
+	ID                pgtype.UUID
+	AuthorID          pgtype.UUID
+	Body              string
+	CreatedAt         pgtype.Timestamptz
+	EditedAt          pgtype.Timestamptz
+	AuthorName        string
+	AuthorHeadline    pgtype.Text
+	AuthorInstitution pgtype.Text
+	AuthorPhoto       pgtype.UUID
+	LinkKind          string
+	LinkID            pgtype.UUID
+	LinkTitle         string
+	LikeCount         int32
+	LikedByMe         bool
+	CommentCount      int32
+}
+
+// The posts among ids that viewer_id may see, with their author, link, counts and the
+// viewer's like. The link title is empty when the viewer may not see the project: a member
+// sees any; anyone else an open or closed project whose owner is verified, not suspended and
+// has not blocked them (as VisibleProjectTitles of the project module). The like count leaves
+// out suspended likers; the comment count is what the viewer's comment list shows.
+func (q *Queries) PostCards(ctx context.Context, arg PostCardsParams) ([]PostCardsRow, error) {
+	rows, err := q.db.Query(ctx, postCards, arg.ViewerID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PostCardsRow
+	for rows.Next() {
+		var i PostCardsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AuthorID,
+			&i.Body,
+			&i.CreatedAt,
+			&i.EditedAt,
+			&i.AuthorName,
+			&i.AuthorHeadline,
+			&i.AuthorInstitution,
+			&i.AuthorPhoto,
+			&i.LinkKind,
+			&i.LinkID,
+			&i.LinkTitle,
+			&i.LikeCount,
+			&i.LikedByMe,
+			&i.CommentCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const postForRemoval = `-- name: PostForRemoval :one
+SELECT author_id, (removed_at IS NOT NULL)::boolean AS removed FROM posts WHERE id = $1 AND deleted_at IS NULL
+`
+
+type PostForRemovalRow struct {
+	AuthorID pgtype.UUID
+	Removed  bool
+}
+
+// A post its author has not deleted, and whether it is removed (FR-15.2).
+func (q *Queries) PostForRemoval(ctx context.Context, id pgtype.UUID) (PostForRemovalRow, error) {
+	row := q.db.QueryRow(ctx, postForRemoval, id)
+	var i PostForRemovalRow
+	err := row.Scan(&i.AuthorID, &i.Removed)
+	return i, err
+}
+
+const postLikes = `-- name: PostLikes :one
+SELECT (SELECT count(*) FROM post_likes l JOIN users lu ON lu.id = l.user_id
+        WHERE l.post_id = $1 AND (lu.suspended_at IS NULL OR lu.suspended_until <= now()))::int AS like_count,
+       EXISTS (SELECT 1 FROM post_likes l WHERE l.post_id = $1 AND l.user_id = $2::uuid)::boolean AS liked_by_me
+`
+
+type PostLikesParams struct {
+	PostID   pgtype.UUID
+	ViewerID pgtype.UUID
+}
+
+type PostLikesRow struct {
+	LikeCount int32
+	LikedByMe bool
+}
+
+// As PostCards counts them.
+func (q *Queries) PostLikes(ctx context.Context, arg PostLikesParams) (PostLikesRow, error) {
+	row := q.db.QueryRow(ctx, postLikes, arg.PostID, arg.ViewerID)
+	var i PostLikesRow
+	err := row.Scan(&i.LikeCount, &i.LikedByMe)
+	return i, err
+}
+
+const postReports = `-- name: PostReports :many
+SELECT r.id, r.post_id, r.comment_id, r.reason, r.details, r.created_at, r.resolved_at, r.outcome, r.resolution_note,
+       r.reporter_id, coalesce(rp.full_name, '')::text AS reporter_name, rp.headline AS reporter_headline,
+       rp.photo_file_id AS reporter_photo, (ru.role = 'admin')::boolean AS reporter_admin,
+       au.id AS author_id, coalesce(ap.full_name, '')::text AS author_name, ap.headline AS author_headline,
+       ap.photo_file_id AS author_photo, (au.role = 'admin')::boolean AS author_admin,
+       p.body AS post_body, p.created_at AS post_created_at, p.edited_at AS post_edited_at,
+       p.deleted_at AS post_deleted_at, p.removed_at AS post_removed_at, p.removal_reason AS post_removal_reason,
+       c.body AS comment_body, c.created_at AS comment_created_at, c.deleted_at AS comment_deleted_at,
+       c.removed_at AS comment_removed_at, c.removal_reason AS comment_removal_reason
+FROM post_reports r
+JOIN users ru ON ru.id = r.reporter_id
+LEFT JOIN profiles rp ON rp.user_id = r.reporter_id
+JOIN posts p ON p.id = r.post_id
+LEFT JOIN post_comments c ON c.id = r.comment_id
+JOIN users au ON au.id = coalesce(c.author_id, p.author_id)
+LEFT JOIN profiles ap ON ap.user_id = au.id
+WHERE (NOT $1::boolean OR r.id = $2::uuid)
+  AND ($1::boolean OR (r.resolved_at IS NOT NULL) = $3::boolean)
+ORDER BY r.created_at DESC, r.id DESC
+LIMIT $5 OFFSET $4
+`
+
+type PostReportsParams struct {
+	HasID    bool
+	OnlyID   pgtype.UUID
+	Resolved bool
+	Off      int32
+	Lim      int32
+}
+
+type PostReportsRow struct {
+	ID                   pgtype.UUID
+	PostID               pgtype.UUID
+	CommentID            pgtype.UUID
+	Reason               string
+	Details              pgtype.Text
+	CreatedAt            pgtype.Timestamptz
+	ResolvedAt           pgtype.Timestamptz
+	Outcome              pgtype.Text
+	ResolutionNote       pgtype.Text
+	ReporterID           pgtype.UUID
+	ReporterName         string
+	ReporterHeadline     pgtype.Text
+	ReporterPhoto        pgtype.UUID
+	ReporterAdmin        bool
+	AuthorID             pgtype.UUID
+	AuthorName           string
+	AuthorHeadline       pgtype.Text
+	AuthorPhoto          pgtype.UUID
+	AuthorAdmin          bool
+	PostBody             string
+	PostCreatedAt        pgtype.Timestamptz
+	PostEditedAt         pgtype.Timestamptz
+	PostDeletedAt        pgtype.Timestamptz
+	PostRemovedAt        pgtype.Timestamptz
+	PostRemovalReason    pgtype.Text
+	CommentBody          pgtype.Text
+	CommentCreatedAt     pgtype.Timestamptz
+	CommentDeletedAt     pgtype.Timestamptz
+	CommentRemovedAt     pgtype.Timestamptz
+	CommentRemovalReason pgtype.Text
+}
+
+// Reports with the reporter, the reported item's author and the item as it is now: one
+// report by ID (only_id), or one page of open or resolved ones, newest first.
+func (q *Queries) PostReports(ctx context.Context, arg PostReportsParams) ([]PostReportsRow, error) {
+	rows, err := q.db.Query(ctx, postReports,
+		arg.HasID,
+		arg.OnlyID,
+		arg.Resolved,
+		arg.Off,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PostReportsRow
+	for rows.Next() {
+		var i PostReportsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PostID,
+			&i.CommentID,
+			&i.Reason,
+			&i.Details,
+			&i.CreatedAt,
+			&i.ResolvedAt,
+			&i.Outcome,
+			&i.ResolutionNote,
+			&i.ReporterID,
+			&i.ReporterName,
+			&i.ReporterHeadline,
+			&i.ReporterPhoto,
+			&i.ReporterAdmin,
+			&i.AuthorID,
+			&i.AuthorName,
+			&i.AuthorHeadline,
+			&i.AuthorPhoto,
+			&i.AuthorAdmin,
+			&i.PostBody,
+			&i.PostCreatedAt,
+			&i.PostEditedAt,
+			&i.PostDeletedAt,
+			&i.PostRemovedAt,
+			&i.PostRemovalReason,
+			&i.CommentBody,
+			&i.CommentCreatedAt,
+			&i.CommentDeletedAt,
+			&i.CommentRemovedAt,
+			&i.CommentRemovalReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const removalReasons = `-- name: RemovalReasons :many
+SELECT p.id, coalesce(p.removal_reason, '')::text AS reason FROM posts p
+WHERE p.id = ANY ($1::uuid[]) AND p.author_id = $2::uuid AND p.removed_at IS NOT NULL
+UNION ALL
+SELECT c.id, coalesce(c.removal_reason, '')::text AS reason FROM post_comments c
+WHERE c.id = ANY ($1::uuid[]) AND c.author_id = $2::uuid AND c.removed_at IS NOT NULL
+`
+
+type RemovalReasonsParams struct {
+	Ids    []pgtype.UUID
+	UserID pgtype.UUID
+}
+
+type RemovalReasonsRow struct {
+	ID     pgtype.UUID
+	Reason string
+}
+
+// The reasons the user's own posts and comments among ids were removed with.
+func (q *Queries) RemovalReasons(ctx context.Context, arg RemovalReasonsParams) ([]RemovalReasonsRow, error) {
+	rows, err := q.db.Query(ctx, removalReasons, arg.Ids, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RemovalReasonsRow
+	for rows.Next() {
+		var i RemovalReasonsRow
+		if err := rows.Scan(&i.ID, &i.Reason); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const removeBlock = `-- name: RemoveBlock :exec
 DELETE FROM blocks WHERE blocker_id = $1 AND blocked_id = $2
 `
@@ -634,6 +1392,25 @@ type RemoveBlockParams struct {
 func (q *Queries) RemoveBlock(ctx context.Context, arg RemoveBlockParams) error {
 	_, err := q.db.Exec(ctx, removeBlock, arg.BlockerID, arg.BlockedID)
 	return err
+}
+
+const removeComment = `-- name: RemoveComment :execrows
+UPDATE post_comments SET removed_at = now(), removal_reason = $1, removed_by = $2
+WHERE id = $3 AND removed_at IS NULL AND deleted_at IS NULL
+`
+
+type RemoveCommentParams struct {
+	Reason  pgtype.Text
+	AdminID pgtype.UUID
+	ID      pgtype.UUID
+}
+
+func (q *Queries) RemoveComment(ctx context.Context, arg RemoveCommentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeComment, arg.Reason, arg.AdminID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const removeConnection = `-- name: RemoveConnection :execrows
@@ -672,6 +1449,48 @@ type RemoveLiveLinkParams struct {
 // stays as history (FR-7.6).
 func (q *Queries) RemoveLiveLink(ctx context.Context, arg RemoveLiveLinkParams) error {
 	_, err := q.db.Exec(ctx, removeLiveLink, arg.A, arg.B)
+	return err
+}
+
+const removePost = `-- name: RemovePost :execrows
+UPDATE posts SET removed_at = now(), removal_reason = $1, removed_by = $2
+WHERE id = $3 AND removed_at IS NULL AND deleted_at IS NULL
+`
+
+type RemovePostParams struct {
+	Reason  pgtype.Text
+	AdminID pgtype.UUID
+	ID      pgtype.UUID
+}
+
+func (q *Queries) RemovePost(ctx context.Context, arg RemovePostParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removePost, arg.Reason, arg.AdminID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const resolvePostReport = `-- name: ResolvePostReport :exec
+UPDATE post_reports
+SET resolved_at = now(), resolved_by = $1, outcome = $2, resolution_note = $3
+WHERE id = $4 AND resolved_at IS NULL
+`
+
+type ResolvePostReportParams struct {
+	AdminID pgtype.UUID
+	Outcome pgtype.Text
+	Note    pgtype.Text
+	ID      pgtype.UUID
+}
+
+func (q *Queries) ResolvePostReport(ctx context.Context, arg ResolvePostReportParams) error {
+	_, err := q.db.Exec(ctx, resolvePostReport,
+		arg.AdminID,
+		arg.Outcome,
+		arg.Note,
+		arg.ID,
+	)
 	return err
 }
 
@@ -759,6 +1578,136 @@ func (q *Queries) SearchConnections(ctx context.Context, arg SearchConnectionsPa
 	return items, nil
 }
 
+const searchPostIDs = `-- name: SearchPostIDs :many
+SELECT p.id
+FROM posts p
+JOIN users a ON a.id = p.author_id
+WHERE p.body ILIKE $1::text
+  AND p.deleted_at IS NULL AND p.removed_at IS NULL
+  AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
+  AND (p.author_id = $2::uuid
+       OR EXISTS (SELECT 1 FROM connections c WHERE c.status = 'accepted'
+                  AND ((c.requester_id = p.author_id AND c.receiver_id = $2::uuid)
+                       OR (c.requester_id = $2::uuid AND c.receiver_id = p.author_id))))
+  AND NOT EXISTS (SELECT 1 FROM blocks b
+                  WHERE (b.blocker_id = p.author_id AND b.blocked_id = $2::uuid)
+                     OR (b.blocker_id = $2::uuid AND b.blocked_id = p.author_id))
+ORDER BY p.created_at DESC, p.id DESC
+LIMIT $4 OFFSET $3
+`
+
+type SearchPostIDsParams struct {
+	Pattern  string
+	ViewerID pgtype.UUID
+	Off      int32
+	Lim      int32
+}
+
+// Visible posts whose text contains the pattern, ignoring letter case, newest first
+// (AI-5.3 keyword mode). pattern is a parameter with \ % _ escaped; posts_body_trgm_idx
+// serves it.
+func (q *Queries) SearchPostIDs(ctx context.Context, arg SearchPostIDsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, searchPostIDs,
+		arg.Pattern,
+		arg.ViewerID,
+		arg.Off,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const semanticPostIDs = `-- name: SemanticPostIDs :many
+WITH cand AS MATERIALIZED (
+    SELECT e.post_id, (e.embedding <=> CAST($1::text AS vector))::float8 AS distance
+    FROM post_embeddings e
+    JOIN posts p ON p.id = e.post_id
+    JOIN users a ON a.id = p.author_id
+    WHERE e.model = $2::text
+      AND p.deleted_at IS NULL AND p.removed_at IS NULL
+      AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
+      AND (p.author_id = $3::uuid
+           OR EXISTS (SELECT 1 FROM connections c WHERE c.status = 'accepted'
+                      AND ((c.requester_id = p.author_id AND c.receiver_id = $3::uuid)
+                           OR (c.requester_id = $3::uuid AND c.receiver_id = p.author_id))))
+      AND NOT EXISTS (SELECT 1 FROM blocks b
+                      WHERE (b.blocker_id = p.author_id AND b.blocked_id = $3::uuid)
+                         OR (b.blocker_id = $3::uuid AND b.blocked_id = p.author_id))
+    ORDER BY e.embedding <=> CAST($1::text AS vector)
+    LIMIT $4
+)
+SELECT post_id FROM cand ORDER BY distance, post_id
+`
+
+type SemanticPostIDsParams struct {
+	Embedding string
+	Model     string
+	ViewerID  pgtype.UUID
+	Lim       int32
+}
+
+// The lim visible posts whose embedding is closest in cosine distance to the query vector,
+// among embeddings of the query's model, through post_embeddings_hnsw_idx (AI-5.3). Only the
+// distance orders them, then the ID.
+func (q *Queries) SemanticPostIDs(ctx context.Context, arg SemanticPostIDsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, semanticPostIDs,
+		arg.Embedding,
+		arg.Model,
+		arg.ViewerID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var post_id pgtype.UUID
+		if err := rows.Scan(&post_id); err != nil {
+			return nil, err
+		}
+		items = append(items, post_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setPostHNSWEfSearch = `-- name: SetPostHNSWEfSearch :exec
+SELECT set_config('hnsw.ef_search', $1::text, true)
+`
+
+func (q *Queries) SetPostHNSWEfSearch(ctx context.Context, efSearch string) error {
+	_, err := q.db.Exec(ctx, setPostHNSWEfSearch, efSearch)
+	return err
+}
+
+const setPostHNSWIterativeScan = `-- name: SetPostHNSWIterativeScan :exec
+SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)
+`
+
+// Lets the nearest-neighbour index keep scanning when the visibility rule filters out most
+// candidates. Local to the transaction.
+func (q *Queries) SetPostHNSWIterativeScan(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, setPostHNSWIterativeScan)
+	return err
+}
+
 const setWordSimilarityThreshold = `-- name: SetWordSimilarityThreshold :exec
 
 SELECT set_config('pg_trgm.word_similarity_threshold', $1::text, true)
@@ -778,6 +1727,103 @@ func (q *Queries) SetWordSimilarityThreshold(ctx context.Context, threshold stri
 	return err
 }
 
+const softDeleteComment = `-- name: SoftDeleteComment :exec
+UPDATE post_comments SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL
+`
+
+func (q *Queries) SoftDeleteComment(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, softDeleteComment, id)
+	return err
+}
+
+const softDeletePost = `-- name: SoftDeletePost :exec
+UPDATE posts SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL
+`
+
+func (q *Queries) SoftDeletePost(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, softDeletePost, id)
+	return err
+}
+
+const updatePost = `-- name: UpdatePost :exec
+UPDATE posts
+SET body = $1, publication_id = $2, project_id = $3, edited_at = now()
+WHERE id = $4
+`
+
+type UpdatePostParams struct {
+	Body          string
+	PublicationID pgtype.UUID
+	ProjectID     pgtype.UUID
+	ID            pgtype.UUID
+}
+
+func (q *Queries) UpdatePost(ctx context.Context, arg UpdatePostParams) error {
+	_, err := q.db.Exec(ctx, updatePost,
+		arg.Body,
+		arg.PublicationID,
+		arg.ProjectID,
+		arg.ID,
+	)
+	return err
+}
+
+const userPostIDs = `-- name: UserPostIDs :many
+SELECT p.id
+FROM posts p
+JOIN users a ON a.id = p.author_id
+WHERE p.author_id = $1::uuid
+  AND p.deleted_at IS NULL AND p.removed_at IS NULL
+  AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
+  AND (p.author_id = $2::uuid
+       OR EXISTS (SELECT 1 FROM connections c WHERE c.status = 'accepted'
+                  AND ((c.requester_id = p.author_id AND c.receiver_id = $2::uuid)
+                       OR (c.requester_id = $2::uuid AND c.receiver_id = p.author_id))))
+  AND NOT EXISTS (SELECT 1 FROM blocks b
+                  WHERE (b.blocker_id = p.author_id AND b.blocked_id = $2::uuid)
+                     OR (b.blocker_id = $2::uuid AND b.blocked_id = p.author_id))
+  AND (NOT $3::boolean OR (p.created_at, p.id) < ($4::timestamptz, $5::uuid))
+ORDER BY p.created_at DESC, p.id DESC
+LIMIT $6
+`
+
+type UserPostIDsParams struct {
+	AuthorID  pgtype.UUID
+	ViewerID  pgtype.UUID
+	HasCursor bool
+	CursorAt  pgtype.Timestamptz
+	CursorID  pgtype.UUID
+	Lim       int32
+}
+
+// One author's visible posts (FR-8.6), newest first, after the cursor.
+func (q *Queries) UserPostIDs(ctx context.Context, arg UserPostIDsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, userPostIDs,
+		arg.AuthorID,
+		arg.ViewerID,
+		arg.HasCursor,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const userVisible = `-- name: UserVisible :one
 
 SELECT EXISTS (
@@ -793,4 +1839,35 @@ func (q *Queries) UserVisible(ctx context.Context, id pgtype.UUID) (bool, error)
 	var visible bool
 	err := row.Scan(&visible)
 	return visible, err
+}
+
+const visiblePostAuthor = `-- name: VisiblePostAuthor :one
+SELECT p.author_id
+FROM posts p
+JOIN users a ON a.id = p.author_id
+WHERE p.id = $1
+  AND p.deleted_at IS NULL AND p.removed_at IS NULL
+  AND a.email_verified_at IS NOT NULL AND (a.suspended_at IS NULL OR a.suspended_until <= now())
+  AND (p.author_id = $2::uuid
+       OR EXISTS (SELECT 1 FROM connections c WHERE c.status = 'accepted'
+                  AND ((c.requester_id = p.author_id AND c.receiver_id = $2::uuid)
+                       OR (c.requester_id = $2::uuid AND c.receiver_id = p.author_id))))
+  AND NOT EXISTS (SELECT 1 FROM blocks b
+                  WHERE (b.blocker_id = p.author_id AND b.blocked_id = $2::uuid)
+                     OR (b.blocker_id = $2::uuid AND b.blocked_id = p.author_id))
+FOR SHARE OF p
+`
+
+type VisiblePostAuthorParams struct {
+	PostID   pgtype.UUID
+	ViewerID pgtype.UUID
+}
+
+// The author of a post the viewer may see. FOR SHARE: a like or comment stored in the same
+// transaction never lands on a post deleted or removed meanwhile.
+func (q *Queries) VisiblePostAuthor(ctx context.Context, arg VisiblePostAuthorParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, visiblePostAuthor, arg.PostID, arg.ViewerID)
+	var author_id pgtype.UUID
+	err := row.Scan(&author_id)
+	return author_id, err
 }

@@ -117,7 +117,8 @@ func NotificationBody(it domain.Item) (gen.Notification, error) {
 	if err != nil {
 		return gen.Notification{}, err
 	}
-	n := gen.Notification{Id: nid, Type: gen.NotificationType(it.Type), CreatedAt: it.CreatedAt, Read: it.ReadAt != nil, Link: it.Link}
+	n := gen.Notification{Id: nid, Type: gen.NotificationType(it.Type), CreatedAt: it.CreatedAt, Read: it.ReadAt != nil, Link: it.Link,
+		OthersCount: it.OthersCount, Reason: it.Reason}
 	if it.Actor != nil {
 		actor, err := uuid(it.Actor.UserID)
 		if err != nil {

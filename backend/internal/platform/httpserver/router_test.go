@@ -612,6 +612,82 @@ func (fakeAPI) SearchProjects(context.Context, gen.SearchProjectsRequestObject) 
 	return nil, nil
 }
 
+func (fakeAPI) CreatePost(context.Context, gen.CreatePostRequestObject) (gen.CreatePostResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) GetPost(context.Context, gen.GetPostRequestObject) (gen.GetPostResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) UpdatePost(context.Context, gen.UpdatePostRequestObject) (gen.UpdatePostResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) DeletePost(context.Context, gen.DeletePostRequestObject) (gen.DeletePostResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) GetFeed(context.Context, gen.GetFeedRequestObject) (gen.GetFeedResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) ListUserPosts(context.Context, gen.ListUserPostsRequestObject) (gen.ListUserPostsResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) LikePost(context.Context, gen.LikePostRequestObject) (gen.LikePostResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) UnlikePost(context.Context, gen.UnlikePostRequestObject) (gen.UnlikePostResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) ListPostComments(context.Context, gen.ListPostCommentsRequestObject) (gen.ListPostCommentsResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) CreateComment(context.Context, gen.CreateCommentRequestObject) (gen.CreateCommentResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) DeleteComment(context.Context, gen.DeleteCommentRequestObject) (gen.DeleteCommentResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) ReportPost(context.Context, gen.ReportPostRequestObject) (gen.ReportPostResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) ReportComment(context.Context, gen.ReportCommentRequestObject) (gen.ReportCommentResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) SearchPosts(context.Context, gen.SearchPostsRequestObject) (gen.SearchPostsResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) ListPostReports(context.Context, gen.ListPostReportsRequestObject) (gen.ListPostReportsResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) GetPostReport(context.Context, gen.GetPostReportRequestObject) (gen.GetPostReportResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) ResolvePostReport(context.Context, gen.ResolvePostReportRequestObject) (gen.ResolvePostReportResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) RemovePost(context.Context, gen.RemovePostRequestObject) (gen.RemovePostResponseObject, error) {
+	return nil, nil
+}
+
+func (fakeAPI) RemoveComment(context.Context, gen.RemoveCommentRequestObject) (gen.RemoveCommentResponseObject, error) {
+	return nil, nil
+}
+
 func (fakeAPI) ListProjectReports(context.Context, gen.ListProjectReportsRequestObject) (gen.ListProjectReportsResponseObject, error) {
 	return nil, nil
 }
@@ -1164,8 +1240,8 @@ func TestContractDecidesWhichOperationsNeedASession(t *testing.T) {
 
 func TestRoutes(t *testing.T) {
 	got := Routes()
-	if len(got) != 177 {
-		t.Errorf("Routes() returned %d routes, want the 177 operations in the contract: %v", len(got), got)
+	if len(got) != 196 {
+		t.Errorf("Routes() returned %d routes, want the 196 operations in the contract: %v", len(got), got)
 	}
 	seen := map[string]bool{}
 	for _, p := range got {
@@ -1175,7 +1251,7 @@ func TestRoutes(t *testing.T) {
 		seen[p] = true
 	}
 	for _, want := range []string{"GET /api/v1/health", "GET /api/v1/auth/me", "POST /api/v1/account/delete", "POST /api/v1/admin/restrictions/{restrictionId}/lift", "GET /api/v1/media/{fileId}", "GET /api/v1/notifications/unread-count",
-		"POST /api/v1/conversations/{conversationId}/attachments", "GET /api/v1/attachments/{attachmentId}", "GET /api/v1/admin/message-reports/{reportId}/attachments/{attachmentId}"} {
+		"POST /api/v1/conversations/{conversationId}/attachments", "GET /api/v1/attachments/{attachmentId}", "GET /api/v1/admin/message-reports/{reportId}/attachments/{attachmentId}", "GET /api/v1/feed"} {
 		if !seen[want] {
 			t.Errorf("Routes() lacks %q", want)
 		}

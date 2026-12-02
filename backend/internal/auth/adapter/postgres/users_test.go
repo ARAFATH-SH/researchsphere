@@ -38,7 +38,7 @@ func TestListUsers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first, err := s.ListUsers(ctx, 2, 0)
+	first, err := s.ListUsers(ctx, domain.UserFilter{}, 2, 0)
 	if err != nil {
 		t.Fatalf("ListUsers(2, 0): %v", err)
 	}
@@ -54,7 +54,7 @@ func TestListUsers(t *testing.T) {
 		t.Errorf("middle = %+v, want a verified, suspended admin", middle)
 	}
 
-	second, err := s.ListUsers(ctx, 2, 2)
+	second, err := s.ListUsers(ctx, domain.UserFilter{}, 2, 2)
 	if err != nil {
 		t.Fatalf("ListUsers(2, 2): %v", err)
 	}
@@ -62,7 +62,7 @@ func TestListUsers(t *testing.T) {
 		t.Errorf("second page starts with %+v, want the oldest of the three", second)
 	}
 
-	n, err := s.CountUsers(ctx)
+	n, err := s.CountUsers(ctx, domain.UserFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}

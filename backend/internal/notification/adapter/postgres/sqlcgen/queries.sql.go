@@ -27,6 +27,26 @@ func (q *Queries) CountUnreadNotifications(ctx context.Context, userID pgtype.UU
 	return count, err
 }
 
+const deleteLonelyPostLikeNotification = `-- name: DeleteLonelyPostLikeNotification :execrows
+DELETE FROM notifications n
+WHERE n.type = 'post_like' AND n.entity_id = $1 AND n.user_id = $2
+  AND NOT EXISTS (SELECT 1 FROM post_likes l WHERE l.post_id = n.entity_id AND l.user_id <> n.user_id)
+`
+
+type DeleteLonelyPostLikeNotificationParams struct {
+	EntityID pgtype.UUID
+	UserID   pgtype.UUID
+}
+
+// The post_like notification goes once nobody but the recipient likes the post.
+func (q *Queries) DeleteLonelyPostLikeNotification(ctx context.Context, arg DeleteLonelyPostLikeNotificationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteLonelyPostLikeNotification, arg.EntityID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteNotificationsBetween = `-- name: DeleteNotificationsBetween :exec
 DELETE FROM notifications
 WHERE (user_id = $1 AND actor_id = $2) OR (user_id = $2 AND actor_id = $1)
@@ -125,7 +145,13 @@ func (q *Queries) DeleteNotificationsFrom(ctx context.Context, arg DeleteNotific
 const findNotification = `-- name: FindNotification :one
 SELECT n.id, n.actor_id, n.type, n.entity_id, n.created_at, n.read_at,
        COALESCE(p.full_name, '')::text AS full_name, p.photo_file_id,
-       COALESCE(c.status = 'pending', false)::boolean AS request_pending
+       COALESCE(c.status = 'pending', false)::boolean AS request_pending,
+       (CASE WHEN n.type = 'post_like' THEN
+            (SELECT count(*) FROM post_likes l JOIN users lu ON lu.id = l.user_id
+             WHERE l.post_id = n.entity_id AND l.user_id <> n.actor_id AND l.user_id <> n.user_id
+               AND lu.email_verified_at IS NOT NULL
+               AND (lu.suspended_at IS NULL OR lu.suspended_until <= now()))
+        ELSE 0 END)::int AS others_count
 FROM notifications n
 LEFT JOIN users a ON a.id = n.actor_id
 LEFT JOIN profiles p ON p.user_id = a.id
@@ -149,6 +175,7 @@ type FindNotificationRow struct {
 	FullName       string
 	PhotoFileID    pgtype.UUID
 	RequestPending bool
+	OthersCount    int32
 }
 
 // One row of ListNotifications.
@@ -165,14 +192,46 @@ func (q *Queries) FindNotification(ctx context.Context, arg FindNotificationPara
 		&i.FullName,
 		&i.PhotoFileID,
 		&i.RequestPending,
+		&i.OthersCount,
 	)
 	return i, err
+}
+
+const handOverPostLikeNotification = `-- name: HandOverPostLikeNotification :execrows
+UPDATE notifications n
+SET actor_id = (SELECT l.user_id FROM post_likes l
+                WHERE l.post_id = n.entity_id AND l.user_id <> n.user_id
+                ORDER BY l.created_at DESC, l.user_id DESC LIMIT 1)
+WHERE n.type = 'post_like' AND n.entity_id = $1 AND n.user_id = $2 AND n.actor_id = $3
+  AND EXISTS (SELECT 1 FROM post_likes l WHERE l.post_id = n.entity_id AND l.user_id <> n.user_id)
+`
+
+type HandOverPostLikeNotificationParams struct {
+	EntityID pgtype.UUID
+	UserID   pgtype.UUID
+	LikerID  pgtype.UUID
+}
+
+// After liker_id took back a like: the notification that names them names the latest other
+// liker instead (the recipient's own like does not count). Its time and read state stay.
+func (q *Queries) HandOverPostLikeNotification(ctx context.Context, arg HandOverPostLikeNotificationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, handOverPostLikeNotification, arg.EntityID, arg.UserID, arg.LikerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listNotifications = `-- name: ListNotifications :many
 SELECT n.id, n.actor_id, n.type, n.entity_id, n.created_at, n.read_at,
        COALESCE(p.full_name, '')::text AS full_name, p.photo_file_id,
-       COALESCE(c.status = 'pending', false)::boolean AS request_pending
+       COALESCE(c.status = 'pending', false)::boolean AS request_pending,
+       (CASE WHEN n.type = 'post_like' THEN
+            (SELECT count(*) FROM post_likes l JOIN users lu ON lu.id = l.user_id
+             WHERE l.post_id = n.entity_id AND l.user_id <> n.actor_id AND l.user_id <> n.user_id
+               AND lu.email_verified_at IS NOT NULL
+               AND (lu.suspended_at IS NULL OR lu.suspended_until <= now()))
+        ELSE 0 END)::int AS others_count
 FROM notifications n
 LEFT JOIN users a ON a.id = n.actor_id
 LEFT JOIN profiles p ON p.user_id = a.id
@@ -202,11 +261,12 @@ type ListNotificationsRow struct {
 	FullName       string
 	PhotoFileID    pgtype.UUID
 	RequestPending bool
+	OthersCount    int32
 }
 
 // Newest first, then by id, after the cursor when has_cursor; notifications_user_idx
 // serves the order. request_pending is the state of the connection request a received
-// notification is about.
+// notification is about; others_count, for post_like, how many others like the post now.
 func (q *Queries) ListNotifications(ctx context.Context, arg ListNotificationsParams) ([]ListNotificationsRow, error) {
 	rows, err := q.db.Query(ctx, listNotifications,
 		arg.UserID,
@@ -232,6 +292,7 @@ func (q *Queries) ListNotifications(ctx context.Context, arg ListNotificationsPa
 			&i.FullName,
 			&i.PhotoFileID,
 			&i.RequestPending,
+			&i.OthersCount,
 		); err != nil {
 			return nil, err
 		}
@@ -315,6 +376,52 @@ func (q *Queries) PutNotification(ctx context.Context, arg PutNotificationParams
 		arg.Type,
 		arg.EntityID,
 	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const putPostCommentNotification = `-- name: PutPostCommentNotification :one
+INSERT INTO notifications (user_id, actor_id, type, entity_id)
+VALUES ($1, $2, 'post_comment', $3)
+ON CONFLICT (user_id, actor_id, type, entity_id) WHERE type = 'post_comment'
+    DO UPDATE SET created_at = clock_timestamp(), read_at = NULL
+RETURNING id
+`
+
+type PutPostCommentNotificationParams struct {
+	UserID   pgtype.UUID
+	ActorID  pgtype.UUID
+	EntityID pgtype.UUID
+}
+
+// notifications_post_comment_uq allows one post_comment per recipient, commenter and post
+// (FR-9.3): a new comment makes it new and unread again.
+func (q *Queries) PutPostCommentNotification(ctx context.Context, arg PutPostCommentNotificationParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, putPostCommentNotification, arg.UserID, arg.ActorID, arg.EntityID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const putPostLikeNotification = `-- name: PutPostLikeNotification :one
+INSERT INTO notifications (user_id, actor_id, type, entity_id)
+VALUES ($1, $2, 'post_like', $3)
+ON CONFLICT (user_id, type, entity_id) WHERE type = 'post_like'
+    DO UPDATE SET actor_id = EXCLUDED.actor_id, created_at = clock_timestamp(), read_at = NULL
+RETURNING id
+`
+
+type PutPostLikeNotificationParams struct {
+	UserID   pgtype.UUID
+	ActorID  pgtype.UUID
+	EntityID pgtype.UUID
+}
+
+// notifications_post_like_uq allows one post_like per recipient and post (FR-9.7): a new like
+// names its liker as the actor and makes it new and unread again; the list counts the others.
+func (q *Queries) PutPostLikeNotification(ctx context.Context, arg PutPostLikeNotificationParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, putPostLikeNotification, arg.UserID, arg.ActorID, arg.EntityID)
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
