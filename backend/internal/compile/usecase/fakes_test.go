@@ -27,6 +27,8 @@ type memStore struct {
 
 type memJob struct {
 	domain.Job
+	texts    []byte
+	context  *domain.ErrorContext
 	log      *string
 	pdfKey   string
 	worker   string
@@ -180,12 +182,37 @@ func (m *memStore) Running(_ context.Context, jobID string) (domain.Claimed, err
 	return claimed(j), nil
 }
 
-func (m *memStore) SetSource(_ context.Context, jobID string, skipped []domain.Skipped, live bool) error {
+func (m *memStore) SetSource(_ context.Context, jobID string, skipped []domain.Skipped, live bool, texts []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	j := m.jobs[jobID]
-	j.Skipped, j.LiveTextConfirmed = skipped, live
+	j.Skipped, j.LiveTextConfirmed, j.texts = skipped, live, texts
 	return nil
+}
+
+func (m *memStore) SourceTexts(_ context.Context, jobID string) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	j, ok := m.jobs[jobID]
+	if !ok {
+		return nil, domain.ErrNotFound
+	}
+	return j.texts, nil
+}
+
+func (m *memStore) FirstError(_ context.Context, projectID, jobID string) (domain.FirstError, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	j, ok := m.jobs[jobID]
+	if !ok || j.ProjectID != projectID {
+		return domain.FirstError{}, domain.ErrNotFound
+	}
+	out := domain.FirstError{Status: j.Status, Context: j.context}
+	if len(j.Problems) > 0 && j.Problems[0].Severity == domain.SeverityError {
+		p := j.Problems[0]
+		out.Error = &p
+	}
+	return out, nil
 }
 
 func (m *memStore) AttachPDF(_ context.Context, jobID string, p domain.NewPDF) error {
@@ -215,6 +242,7 @@ func (m *memStore) Finish(_ context.Context, jobID string, f domain.Finish) (dom
 	j := m.jobs[jobID]
 	now := m.now()
 	j.Status, j.Failure, j.FinishedAt, j.Problems, j.Pages, j.log = f.Status, f.Failure, &now, f.Problems, f.Pages, f.Log
+	j.texts, j.context = nil, f.ErrorContext // the database drops the snapshot at the finish
 	d := f.DurationMs
 	j.DurationMs = &d
 	if f.Status != domain.StatusSucceeded {
@@ -247,7 +275,7 @@ func (m *memStore) ExpireLeases(context.Context) ([]domain.Job, error) {
 	for _, j := range m.jobs {
 		if j.Status == domain.StatusRunning && !m.now().Before(j.leaseEnd) {
 			f := domain.FailWorkerLost
-			j.Status, j.Failure, j.pdfKey = domain.StatusFailed, &f, ""
+			j.Status, j.Failure, j.pdfKey, j.texts = domain.StatusFailed, &f, "", nil
 			out = append(out, m.view(j))
 		}
 	}

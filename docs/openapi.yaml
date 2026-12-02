@@ -6390,6 +6390,259 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  # Writing assistant (AI-7, AI-8; slice 26). The API builds every prompt itself from what
+  # it stores and sends it to the configured language model (an OpenAI-compatible chat API,
+  # docs/decisions.md); the client never sends project text. Nothing is sent before the
+  # user accepts the notice (AI-8.3) or when the user did not ask (NFR-9.2).
+  /me/assistant-consent:
+    get:
+      operationId: getAssistantConsent
+      summary: Whether the caller accepted the assistant notice, and the notice (AI-8.3)
+      description: |
+        Needs the access cookie and the platform action "View profiles, search, ...". The
+        notice says which text is sent, to which provider (`ASSISTANT_PROVIDER_NAME`) and
+        when. `accepted` is true only when the caller accepted this notice version for this
+        provider: a new notice or another provider asks again.
+      tags: [assistant]
+      responses:
+        "200":
+          description: The caller's consent and the current notice.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssistantConsent"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      operationId: acceptAssistantConsent
+      summary: Accept the assistant notice (AI-8.3)
+      description: |
+        Needs the platform action "Edit own profile, connect, ...". `noticeVersion` must be
+        the version `getAssistantConsent` returned, a hash of the notice text: 409
+        `notice_changed` when the notice reads differently since (another provider, daily
+        limit or wording), and nothing is recorded; 400 when it is not 32 hexadecimal digits. 503 `assistant_unavailable` when no language
+        model is configured (there is no provider to agree to).
+      tags: [assistant]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssistantConsentAccept"
+      responses:
+        "200":
+          description: The consent as recorded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssistantConsent"
+        "400":
+          $ref: "#/components/responses/BadSyncRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: "`notice_changed`: read the notice again."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/AssistantUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      operationId: withdrawAssistantConsent
+      summary: Withdraw the agreement; the assistant asks again before its next use (AI-8.3)
+      description: Needs the platform action "View profiles, search, ...". Idempotent.
+      tags: [assistant]
+      responses:
+        "204":
+          description: Withdrawn, or there was nothing to withdraw.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /me/assistant:
+    get:
+      operationId: getAssistantStatus
+      summary: Whether the assistant is available, and the caller's requests today (AI-8.5)
+      description: |
+        Needs the platform action "View profiles, search, ...". A day runs from midnight to
+        midnight in Asia/Dhaka; `resetsAt` is the next midnight. Requests the language model
+        did not answer are not counted.
+      tags: [assistant]
+      responses:
+        "200":
+          description: The assistant's state for the caller.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssistantStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /projects/{projectId}/compiles/{compileId}/explain:
+    post:
+      operationId: explainCompileError
+      summary: Explain the first error of a compile and suggest a fix (AI-7.1, AI-7.2)
+      description: |
+        Needs the platform action "Edit own profile, connect, ..." and the project action
+        "Compile, use the assistant, edit the abstract" (editor, owner): a non-member gets 404
+        `not_found`, a viewer 403 `forbidden`, a suspended account 403 `account_suspended`.
+        Then 503 `assistant_unavailable` when no language model is configured, 403
+        `consent_required` until the caller accepted the notice, then the checks below, and
+        last 429 `assistant_limit_reached` after 30 requests today (counted before the model
+        is called).
+
+        Takes the first error (`errors[0]` when its severity is `error`) of a finished compile
+        of the project that has one, whatever its status. The server sends the language model
+        only the error message, the file name and the 20 lines around the error line, as the
+        compile read them (kept when it finished); nothing else of the project. When the error
+        names no file or line, only its message is sent and `suggestedFix` is null.
+        404 `not_found`: no such compile in this project. 409 `no_error_to_explain`: it is
+        still running or has no error. 409 `error_context_unavailable`: the lines around the
+        error were not kept (the project's text was too large, or the file was not found).
+        503 `assistant_unavailable` also when the model fails or takes too long (the request
+        is not counted). Answers within 15 seconds.
+
+        `suggestedFix` replaces lines `fromLine` to `toLine` of `file` (within the 20 lines)
+        with `replacement`; `original` is the text it replaces, so the client applies it only
+        when the file still holds that text, and only when the user chooses (AI-7.3).
+      tags: [assistant]
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/CompileId"
+      responses:
+        "200":
+          description: The explanation, labelled AI-generated (AI-8.4).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssistantExplanation"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/AssistantForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "`no_error_to_explain` or `error_context_unavailable`. Nothing is counted."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/AssistantLimitReached"
+        "503":
+          $ref: "#/components/responses/AssistantUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /projects/{projectId}/assistant/drafts:
+    post:
+      operationId: draftProjectText
+      summary: Draft a title, an abstract or keywords from the main file (AI-8.1, AI-8.2)
+      description: |
+        Access, consent, availability and the daily limit as `explainCompileError`. The
+        server reads the project's main file only (no file it includes), as last saved,
+        removes comments and everything before `\begin{document}`, and trims it to the input
+        budget (beginning and end kept). It returns the draft and never writes it anywhere:
+        the editor accepts, changes or rejects it (AI-8.2) and reports that with
+        `recordAssistantOutcome`. 409 `main_file_missing`: the main file does not exist;
+        409 `document_empty`: it holds no text after the preamble and comments are removed.
+      tags: [assistant]
+      parameters:
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssistantDraftRequest"
+      responses:
+        "200":
+          description: The draft, labelled AI-generated (AI-8.4).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssistantDraft"
+        "400":
+          $ref: "#/components/responses/BadSyncRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/AssistantForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "`main_file_missing` or `document_empty`. Nothing is counted."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/AssistantLimitReached"
+        "503":
+          $ref: "#/components/responses/AssistantUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /assistant/requests/{requestId}/outcome:
+    post:
+      operationId: recordAssistantOutcome
+      summary: Record whether a suggestion was accepted, changed or rejected (AI-8.6)
+      description: |
+        Needs the platform action "Edit own profile, connect, ...". Only the user who made
+        the request, and only for a request the model answered: any other gets 404
+        `not_found`. Once per request: 409 `outcome_recorded` after that. Stores the outcome
+        only; the suggestion's text is never stored.
+      tags: [assistant]
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          description: The `requestId` of an explanation or a draft, a UUID, declared as a plain string like `projectId`.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssistantOutcome"
+      responses:
+        "204":
+          description: Recorded.
+        "400":
+          $ref: "#/components/responses/BadSyncRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "`outcome_recorded`: this request already has an outcome."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   # Internal operations for the sync server (slice 22, docs/sync.md). The API serves them
   # only on its internal listener (INTERNAL_API_ADDR), never on the public port, and only with
   # the sync service's bearer token. Browsers never call them.
@@ -12277,6 +12530,164 @@ components:
             path: github.com/oapi-codegen/nullable
 
 
+    AssistantLabel:
+      type: string
+      description: Shown beside every assistant output (AI-8.4).
+      enum: [AI-generated]
+
+    AssistantConsent:
+      type: object
+      required: [accepted, noticeVersion, available, notice]
+      properties:
+        accepted:
+          type: boolean
+          description: Whether the caller accepted this exact notice text.
+        acceptedAt:
+          type: string
+          format: date-time
+          nullable: true
+        noticeVersion:
+          type: string
+          pattern: "^[0-9a-f]{32}$"
+          description: |
+            Identifies the exact notice text (a hash of it). It changes whenever the text does:
+            another provider, another daily limit or new wording; a consent given to another
+            text no longer counts. Send it back to accept.
+        available:
+          type: boolean
+          description: False when no language model is configured; the assistant cannot be used.
+        provider:
+          type: string
+          nullable: true
+          description: Who receives the text (`ASSISTANT_PROVIDER_NAME`); null when none is configured.
+        notice:
+          type: string
+          description: The notice to show before the first use, as plain text.
+
+    AssistantConsentAccept:
+      type: object
+      required: [noticeVersion]
+      properties:
+        noticeVersion:
+          type: string
+          pattern: "^[0-9a-f]{32}$"
+          description: The `noticeVersion` of the notice the user read.
+
+    AssistantStatus:
+      type: object
+      required: [available, consented, limit, used, remaining, resetsAt]
+      properties:
+        available:
+          type: boolean
+        consented:
+          type: boolean
+        limit:
+          type: integer
+          description: Requests a user may make a day (AI-8.5).
+        used:
+          type: integer
+        remaining:
+          type: integer
+        resetsAt:
+          type: string
+          format: date-time
+          description: The next midnight in Asia/Dhaka.
+
+    AssistantFix:
+      type: object
+      description: |
+        Replace lines `fromLine` to `toLine` (1-based, inclusive) of `file` with
+        `replacement`. `original` is the text of those lines as the compile read them.
+      required: [file, fromLine, toLine, original, replacement]
+      properties:
+        file:
+          type: string
+        fromLine:
+          type: integer
+        toLine:
+          type: integer
+        original:
+          type: string
+        replacement:
+          type: string
+          description: At most 40 lines and 4 KiB.
+
+    AssistantExplanation:
+      type: object
+      required: [requestId, explanation, suggestedFix, label, model]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        explanation:
+          type: string
+          description: Plain text, at most 2,000 characters; no Markdown, links or HTML.
+        suggestedFix:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/AssistantFix"
+        label:
+          $ref: "#/components/schemas/AssistantLabel"
+        model:
+          type: string
+          description: The language model that answered.
+
+    AssistantDraftKind:
+      type: string
+      enum: [title, abstract, keywords]
+
+    AssistantDraftRequest:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          $ref: "#/components/schemas/AssistantDraftKind"
+
+    AssistantDraft:
+      type: object
+      description: |
+        `text` for a title (at most 300 characters) or an abstract (at most 3,000);
+        `keywords` (1 to 10, each at most 60 characters) for keywords. Plain text.
+      required: [requestId, kind, label, model]
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        kind:
+          $ref: "#/components/schemas/AssistantDraftKind"
+        text:
+          type: string
+        keywords:
+          type: array
+          items:
+            type: string
+        label:
+          $ref: "#/components/schemas/AssistantLabel"
+        model:
+          type: string
+
+    AssistantOutcome:
+      type: object
+      required: [outcome]
+      properties:
+        outcome:
+          type: string
+          enum: [accepted, edited, rejected]
+
+    AssistantLimitError:
+      type: object
+      description: The `Error` shape with the time the limit resets.
+      required: [code, message, resetsAt]
+      properties:
+        code:
+          type: string
+          example: assistant_limit_reached
+        message:
+          type: string
+        resetsAt:
+          type: string
+          format: date-time
+
   responses:
     InvalidMessage:
       description: |
@@ -12795,3 +13206,32 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    AssistantForbidden:
+      description: |
+        `forbidden`: the caller is a viewer of the project. `account_suspended`, with `reason`
+        and `until`. `consent_required`: the caller has not accepted the current assistant
+        notice (`acceptAssistantConsent`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    AssistantUnavailable:
+      description: |
+        `assistant_unavailable`: no language model is configured, or it failed or did not
+        answer in time. Nothing else is affected (NFR-10.2) and the request is not counted.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    AssistantLimitReached:
+      description: "`assistant_limit_reached`: 30 requests today (Asia/Dhaka); `resetsAt` says when it resets."
+      headers:
+        Retry-After:
+          description: Seconds until the limit resets.
+          required: true
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AssistantLimitError"

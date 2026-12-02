@@ -152,6 +152,31 @@ type Finish struct {
 	Log        *string
 	Problems   []Problem
 	Pages      *int
+	// ErrorContext is the lines around the first error as the compile read them (AI-7.2),
+	// nil when there is no such error or its file was not kept.
+	ErrorContext *ErrorContext
+}
+
+// ErrorContext is the window of a text file around the first error of a compile (AI-7.2):
+// Lines[0] is line StartLine of File, and Line is the error's line. A line longer than
+// MaxContextLine characters is cut; Cut lists the numbers of the lines that were.
+type ErrorContext struct {
+	File      string   `json:"file"`
+	Line      int      `json:"line"`
+	StartLine int      `json:"startLine"`
+	Lines     []string `json:"lines"`
+	Cut       []int    `json:"cut,omitempty"`
+}
+
+// MaxContextLine is the most characters of one line an ErrorContext keeps.
+const MaxContextLine = 500
+
+// FirstError is what the writing assistant may read of a compile (AI-7.1, AI-7.2): its
+// status, its first problem when that is an error, and the lines around it.
+type FirstError struct {
+	Status  Status
+	Error   *Problem
+	Context *ErrorContext
 }
 
 // EntryKind is what a source entry is.
@@ -279,8 +304,14 @@ type Store interface {
 	Claim(ctx context.Context, workerID string, lease time.Duration) (Claimed, bool, error)
 	// Running reads a running job whose lease has not expired; ErrNotFound otherwise.
 	Running(ctx context.Context, jobID string) (Claimed, error)
-	// SetSource records what the compile left out and whether live text was confirmed.
-	SetSource(ctx context.Context, jobID string, skipped []Skipped, liveConfirmed bool) error
+	// SetSource records what the compile left out, whether live text was confirmed, and the
+	// snapshot of its text files (nil for none), kept only while the job runs.
+	SetSource(ctx context.Context, jobID string, skipped []Skipped, liveConfirmed bool, texts []byte) error
+	// SourceTexts reads the snapshot SetSource kept; nil when there is none.
+	SourceTexts(ctx context.Context, jobID string) ([]byte, error)
+	// FirstError reads a job's status, problems and error context; ErrNotFound when the
+	// project has no such job.
+	FirstError(ctx context.Context, projectID, jobID string) (FirstError, error)
 	// AttachPDF records the PDF as the project's stored file and the job's, replacing one it
 	// had, while the job runs under a lease; ErrNotFound otherwise.
 	AttachPDF(ctx context.Context, jobID string, p NewPDF) error

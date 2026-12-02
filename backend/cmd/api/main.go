@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ARAFATH-SH/researchsphere/backend/internal/api/gen"
+	assistanthttp "github.com/ARAFATH-SH/researchsphere/backend/internal/assistant/adapter/http"
 	"github.com/ARAFATH-SH/researchsphere/backend/internal/auth/adapter/argon2"
 	"github.com/ARAFATH-SH/researchsphere/backend/internal/auth/adapter/emaildomain"
 	authhttp "github.com/ARAFATH-SH/researchsphere/backend/internal/auth/adapter/http"
@@ -301,6 +302,12 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 	compiles, compileKeys := newCompile(pool, rdb, cfg, projects, files, realtime.events, logger)
 	defer func() { _ = compileKeys.Close() }()
 	go compiles.RunSweep(ctx, compileSweepInterval)
+	// The writing assistant (slice 26): off, answering assistant_unavailable, until
+	// ASSISTANT_BASE_URL names a language model (NFR-10.2).
+	assistant := newAssistant(pool, cfg.Assistant, newAssistantModel(cfg.Assistant, logger), projects, compiles, logger)
+	if !cfg.Assistant.Enabled {
+		logger.Warn("ASSISTANT_BASE_URL is not set: the writing assistant is off")
+	}
 	// The automatic venue import (FR-14.5): daily when VENUE_SYNC_DAILY is on, and on demand.
 	venueSync := newVenueSyncer(ctx, pool, cfg, newVenueFeeds(cfg), venueChanges{recs: recommendations}, logger)
 	go venueSync.RunSchedule(ctx, venueSyncInterval)
@@ -318,6 +325,7 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 		projecthttp.NewHandler(projects),
 		compilehttp.NewHandler(compiles),
 		newVenues(pool, venueSync, venueChanges{recs: recommendations}),
+		assistanthttp.NewHandler(assistant),
 		serviceAndSessionAuth([]byte(cfg.SyncServiceToken), []byte(cfg.CompileServiceToken), httpx.RequireAuth(tokens, time.Now)))
 
 	var lc net.ListenConfig

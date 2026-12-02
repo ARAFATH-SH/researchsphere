@@ -100,7 +100,14 @@ func (s *Service) PrepareSource(ctx context.Context, jobID string) (Prepared, er
 	if len(skipped) > 200 {
 		skipped = skipped[:200]
 	}
-	if err := s.d.Store.SetSource(ctx, jobID, skipped, src.LiveConfirmed); err != nil {
+	// The text files as they are sent, so the finish can keep the lines around the first
+	// error (AI-7.2). Without it the compile still runs; only the explanation is refused.
+	texts, err := encodeTexts(p.Entries)
+	if err != nil {
+		s.d.Logger.WarnContext(ctx, "compile snapshot not kept", slog.Any("error", err))
+		texts = nil
+	}
+	if err := s.d.Store.SetSource(ctx, jobID, skipped, src.LiveConfirmed, texts); err != nil {
 		return Prepared{}, err
 	}
 	return p, nil
@@ -250,6 +257,7 @@ func (s *Service) Finish(ctx context.Context, jobID string, r domain.Result) err
 		}
 		problems, pages := ParseLogs(r.Log, r.BibtexLog, paths)
 		f := domain.Finish{ExitCode: r.ExitCode, DurationMs: int(r.Duration.Milliseconds()), Problems: problems}
+		f.ErrorContext = s.errorContext(ctx, jobID, problems)
 		logText := truncateLog(r.Log, MaxLogBytes)
 		f.Log = &logText
 		switch r.Outcome {
@@ -287,6 +295,28 @@ func (s *Service) Finish(ctx context.Context, jobID string, r domain.Result) err
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// errorContext keeps the lines around the first error from the job's snapshot (AI-7.2); nil
+// when there is no error in a project file or no snapshot. A broken snapshot only costs the
+// explanation, never the compile's result.
+func (s *Service) errorContext(ctx context.Context, jobID string, problems []domain.Problem) *domain.ErrorContext {
+	if len(problems) == 0 || problems[0].Severity != domain.SeverityError || problems[0].File == nil {
+		return nil
+	}
+	b, err := s.d.Store.SourceTexts(ctx, jobID)
+	if err != nil || b == nil {
+		if err != nil {
+			s.d.Logger.WarnContext(ctx, "compile snapshot not read", slog.Any("error", err))
+		}
+		return nil
+	}
+	texts, err := decodeTexts(b)
+	if err != nil {
+		s.d.Logger.WarnContext(ctx, "compile snapshot not read", slog.Any("error", err))
+		return nil
+	}
+	return errorWindow(problems, texts)
+}
 
 func validResult(r domain.Result) error {
 	switch r.Outcome {

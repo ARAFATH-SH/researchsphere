@@ -3816,6 +3816,153 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/assistant-consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the caller accepted the assistant notice, and the notice (AI-8.3)
+         * @description Needs the access cookie and the platform action "View profiles, search, ...". The
+         *     notice says which text is sent, to which provider (`ASSISTANT_PROVIDER_NAME`) and
+         *     when. `accepted` is true only when the caller accepted this notice version for this
+         *     provider: a new notice or another provider asks again.
+         */
+        get: operations["getAssistantConsent"];
+        put?: never;
+        /**
+         * Accept the assistant notice (AI-8.3)
+         * @description Needs the platform action "Edit own profile, connect, ...". `noticeVersion` must be
+         *     the version `getAssistantConsent` returned, a hash of the notice text: 409
+         *     `notice_changed` when the notice reads differently since (another provider, daily
+         *     limit or wording), and nothing is recorded; 400 when it is not 32 hexadecimal digits. 503 `assistant_unavailable` when no language
+         *     model is configured (there is no provider to agree to).
+         */
+        post: operations["acceptAssistantConsent"];
+        /**
+         * Withdraw the agreement; the assistant asks again before its next use (AI-8.3)
+         * @description Needs the platform action "View profiles, search, ...". Idempotent.
+         */
+        delete: operations["withdrawAssistantConsent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/assistant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the assistant is available, and the caller's requests today (AI-8.5)
+         * @description Needs the platform action "View profiles, search, ...". A day runs from midnight to
+         *     midnight in Asia/Dhaka; `resetsAt` is the next midnight. Requests the language model
+         *     did not answer are not counted.
+         */
+        get: operations["getAssistantStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{projectId}/compiles/{compileId}/explain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Explain the first error of a compile and suggest a fix (AI-7.1, AI-7.2)
+         * @description Needs the platform action "Edit own profile, connect, ..." and the project action
+         *     "Compile, use the assistant, edit the abstract" (editor, owner): a non-member gets 404
+         *     `not_found`, a viewer 403 `forbidden`, a suspended account 403 `account_suspended`.
+         *     Then 503 `assistant_unavailable` when no language model is configured, 403
+         *     `consent_required` until the caller accepted the notice, then the checks below, and
+         *     last 429 `assistant_limit_reached` after 30 requests today (counted before the model
+         *     is called).
+         *
+         *     Takes the first error (`errors[0]` when its severity is `error`) of a finished compile
+         *     of the project that has one, whatever its status. The server sends the language model
+         *     only the error message, the file name and the 20 lines around the error line, as the
+         *     compile read them (kept when it finished); nothing else of the project. When the error
+         *     names no file or line, only its message is sent and `suggestedFix` is null.
+         *     404 `not_found`: no such compile in this project. 409 `no_error_to_explain`: it is
+         *     still running or has no error. 409 `error_context_unavailable`: the lines around the
+         *     error were not kept (the project's text was too large, or the file was not found).
+         *     503 `assistant_unavailable` also when the model fails or takes too long (the request
+         *     is not counted). Answers within 15 seconds.
+         *
+         *     `suggestedFix` replaces lines `fromLine` to `toLine` of `file` (within the 20 lines)
+         *     with `replacement`; `original` is the text it replaces, so the client applies it only
+         *     when the file still holds that text, and only when the user chooses (AI-7.3).
+         */
+        post: operations["explainCompileError"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{projectId}/assistant/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Draft a title, an abstract or keywords from the main file (AI-8.1, AI-8.2)
+         * @description Access, consent, availability and the daily limit as `explainCompileError`. The
+         *     server reads the project's main file only (no file it includes), as last saved,
+         *     removes comments and everything before `\begin{document}`, and trims it to the input
+         *     budget (beginning and end kept). It returns the draft and never writes it anywhere:
+         *     the editor accepts, changes or rejects it (AI-8.2) and reports that with
+         *     `recordAssistantOutcome`. 409 `main_file_missing`: the main file does not exist;
+         *     409 `document_empty`: it holds no text after the preamble and comments are removed.
+         */
+        post: operations["draftProjectText"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assistant/requests/{requestId}/outcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record whether a suggestion was accepted, changed or rejected (AI-8.6)
+         * @description Needs the platform action "Edit own profile, connect, ...". Only the user who made
+         *     the request, and only for a request the model answered: any other gets 404
+         *     `not_found`. Once per request: 409 `outcome_recorded` after that. Stores the outcome
+         *     only; the suggestion's text is never stored.
+         */
+        post: operations["recordAssistantOutcome"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/internal/sync/tickets/redeem": {
         parameters: {
             query?: never;
@@ -7036,6 +7183,98 @@ export interface components {
             url?: string | null;
             doi?: string | null;
         };
+        /**
+         * @description Shown beside every assistant output (AI-8.4).
+         * @enum {string}
+         */
+        AssistantLabel: "AI-generated";
+        AssistantConsent: {
+            /** @description Whether the caller accepted this exact notice text. */
+            accepted: boolean;
+            /** Format: date-time */
+            acceptedAt?: string | null;
+            /**
+             * @description Identifies the exact notice text (a hash of it). It changes whenever the text does:
+             *     another provider, another daily limit or new wording; a consent given to another
+             *     text no longer counts. Send it back to accept.
+             */
+            noticeVersion: string;
+            /** @description False when no language model is configured; the assistant cannot be used. */
+            available: boolean;
+            /** @description Who receives the text (`ASSISTANT_PROVIDER_NAME`); null when none is configured. */
+            provider?: string | null;
+            /** @description The notice to show before the first use, as plain text. */
+            notice: string;
+        };
+        AssistantConsentAccept: {
+            /** @description The `noticeVersion` of the notice the user read. */
+            noticeVersion: string;
+        };
+        AssistantStatus: {
+            available: boolean;
+            consented: boolean;
+            /** @description Requests a user may make a day (AI-8.5). */
+            limit: number;
+            used: number;
+            remaining: number;
+            /**
+             * Format: date-time
+             * @description The next midnight in Asia/Dhaka.
+             */
+            resetsAt: string;
+        };
+        /**
+         * @description Replace lines `fromLine` to `toLine` (1-based, inclusive) of `file` with
+         *     `replacement`. `original` is the text of those lines as the compile read them.
+         */
+        AssistantFix: {
+            file: string;
+            fromLine: number;
+            toLine: number;
+            original: string;
+            /** @description At most 40 lines and 4 KiB. */
+            replacement: string;
+        };
+        AssistantExplanation: {
+            /** Format: uuid */
+            requestId: string;
+            /** @description Plain text, at most 2,000 characters; no Markdown, links or HTML. */
+            explanation: string;
+            suggestedFix: components["schemas"]["AssistantFix"] | null;
+            label: components["schemas"]["AssistantLabel"];
+            /** @description The language model that answered. */
+            model: string;
+        };
+        /** @enum {string} */
+        AssistantDraftKind: "title" | "abstract" | "keywords";
+        AssistantDraftRequest: {
+            kind: components["schemas"]["AssistantDraftKind"];
+        };
+        /**
+         * @description `text` for a title (at most 300 characters) or an abstract (at most 3,000);
+         *     `keywords` (1 to 10, each at most 60 characters) for keywords. Plain text.
+         */
+        AssistantDraft: {
+            /** Format: uuid */
+            requestId: string;
+            kind: components["schemas"]["AssistantDraftKind"];
+            text?: string;
+            keywords?: string[];
+            label: components["schemas"]["AssistantLabel"];
+            model: string;
+        };
+        AssistantOutcome: {
+            /** @enum {string} */
+            outcome: "accepted" | "edited" | "rejected";
+        };
+        /** @description The `Error` shape with the time the limit resets. */
+        AssistantLimitError: {
+            /** @example assistant_limit_reached */
+            code: string;
+            message: string;
+            /** Format: date-time */
+            resetsAt: string;
+        };
     };
     responses: {
         /**
@@ -7697,6 +7936,42 @@ export interface components {
             };
             content: {
                 "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description `forbidden`: the caller is a viewer of the project. `account_suspended`, with `reason`
+         *     and `until`. `consent_required`: the caller has not accepted the current assistant
+         *     notice (`acceptAssistantConsent`).
+         */
+        AssistantForbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description `assistant_unavailable`: no language model is configured, or it failed or did not
+         *     answer in time. Nothing else is affected (NFR-10.2) and the request is not counted.
+         */
+        AssistantUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description `assistant_limit_reached`: 30 requests today (Asia/Dhaka); `resetsAt` says when it resets. */
+        AssistantLimitReached: {
+            headers: {
+                /** @description Seconds until the limit resets. */
+                "Retry-After": number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["AssistantLimitError"];
             };
         };
     };
@@ -13926,6 +14201,239 @@ export interface operations {
                 };
             };
             429: components["responses"]["ProjectFileRateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getAssistantConsent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's consent and the current notice. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantConsent"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    acceptAssistantConsent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantConsentAccept"];
+            };
+        };
+        responses: {
+            /** @description The consent as recorded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantConsent"];
+                };
+            };
+            400: components["responses"]["BadSyncRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description `notice_changed`: read the notice again. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["AssistantUnavailable"];
+        };
+    };
+    withdrawAssistantConsent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Withdrawn, or there was nothing to withdraw. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getAssistantStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The assistant's state for the caller. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    explainCompileError: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The project's ID, a UUID. It is declared as a plain string so that the login and role
+                 *     checks run before it is read (FR-3.1); a value that is not a UUID gets 404 `not_found`.
+                 */
+                projectId: components["parameters"]["ProjectId"];
+                /** @description The compile's ID, a UUID, declared as a plain string like `projectId`. */
+                compileId: components["parameters"]["CompileId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The explanation, labelled AI-generated (AI-8.4). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantExplanation"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AssistantForbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `no_error_to_explain` or `error_context_unavailable`. Nothing is counted. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["AssistantLimitReached"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["AssistantUnavailable"];
+        };
+    };
+    draftProjectText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The project's ID, a UUID. It is declared as a plain string so that the login and role
+                 *     checks run before it is read (FR-3.1); a value that is not a UUID gets 404 `not_found`.
+                 */
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantDraftRequest"];
+            };
+        };
+        responses: {
+            /** @description The draft, labelled AI-generated (AI-8.4). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantDraft"];
+                };
+            };
+            400: components["responses"]["BadSyncRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["AssistantForbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `main_file_missing` or `document_empty`. Nothing is counted. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["AssistantLimitReached"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["AssistantUnavailable"];
+        };
+    };
+    recordAssistantOutcome: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `requestId` of an explanation or a draft, a UUID, declared as a plain string like `projectId`. */
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantOutcome"];
+            };
+        };
+        responses: {
+            /** @description Recorded. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadSyncRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `outcome_recorded`: this request already has an outcome. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             500: components["responses"]["InternalError"];
         };
     };

@@ -500,7 +500,7 @@ The database holds the 18 core kinds of record below, plus 19 added for profile 
 
 | Entity | Main attributes | Rules |
 | --- | --- | --- |
-| User | Email, password hash, role, verified time, suspended time, suspension end and reason, AI consent time | Email is unique, ignoring letter case; a suspension end or reason only on a suspended account; a suspension ends after it starts |
+| User | Email, password hash, role, verified time, suspended time, suspension end and reason, AI consent time with the notice version (a hash of the exact notice text agreed to) and the language model provider it named | Email is unique, ignoring letter case; a suspension end or reason only on a suspended account; a suspension ends after it starts; the AI consent time, notice version and provider are all set or all empty |
 | Session | User, refresh token hash, expiry time, revoked time, hashes of earlier (retired) refresh tokens, kept to detect reuse | One per logged-in device; only the token's hash is stored, and the token hash and every retired hash are unique; logout or a password change revokes it (FR-2.2, FR-2.5) |
 | One-time token | User, purpose (email verification or password reset), token hash, expiry time, used time | Only the token's hash is stored, and it is unique; it works once and expires (FR-1.3, FR-2.3) |
 | Profile | Name, headline, bio, institution, department, job title, city, country, ORCID iD, photo, cover image | One per user; ORCID iD is unique and well formed |
@@ -517,7 +517,7 @@ The database holds the 18 core kinds of record below, plus 19 added for profile 
 | Venue | Name, type, scope, field, location, dates, deadline, source | An imported venue is unique by its source and source identifier |
 | Embedding | Owner (profile, project, post or venue), model, text hash, vector | One per owner; deleted with its owner |
 | Notification | Receiver, type, actor, item, read time | Deleted with its receiver; a system type has no actor, every other type has one |
-| Assistant request | User, project, kind, accepted or not | The suggestion text is not stored |
+| Assistant request | User, project, kind, status (pending, succeeded, failed), provider, model, time, latency, outcome (accepted, edited or rejected) and its time | Neither the text sent nor the suggestion is stored; an outcome only on a succeeded request, once; failed requests do not count against the daily limit (AI-8.5) |
 | Contact info | User, phone, birth month and day, who may see the email, phone and birthday | One per user; phone in international (E.164) format; birthday has no year: month and day both set or both empty and a real date (29 February allowed); each visibility is only the user or every logged-in user |
 | Profile link | User, kind (website, Google Scholar, ResearchGate, LinkedIn, GitHub, other), URL | At most 5 per user; HTTPS only, at most 300 characters |
 | Experience | User, role, organization, employment type, location, start and end month, description | End is not before start; at most 30 per user |

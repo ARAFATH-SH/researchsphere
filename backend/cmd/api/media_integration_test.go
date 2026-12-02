@@ -26,6 +26,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 
+	assistanthttp "github.com/ARAFATH-SH/researchsphere/backend/internal/assistant/adapter/http"
+	assistantdomain "github.com/ARAFATH-SH/researchsphere/backend/internal/assistant/domain"
 	"github.com/ARAFATH-SH/researchsphere/backend/internal/auth/adapter/argon2"
 	authhttp "github.com/ARAFATH-SH/researchsphere/backend/internal/auth/adapter/http"
 	authpg "github.com/ARAFATH-SH/researchsphere/backend/internal/auth/adapter/postgres"
@@ -161,6 +163,10 @@ type envOptions struct {
 	// venueSync, when set, gives the automatic venue import its settings and feeds
 	// (slice 25A); otherwise it has no contact address and no feeds.
 	venueSync *venueSyncSetup
+	// assistantModel, when set, is the writing assistant's language model (slice 26);
+	// otherwise the assistant is off. assistantCfg holds its settings.
+	assistantModel assistantdomain.Model
+	assistantCfg   config.Assistant
 }
 
 // venueSyncSetup is the automatic venue import of a test environment.
@@ -366,6 +372,12 @@ func wireEnv(t *testing.T, pool *pgxpool.Pool, rdb *goredis.Client, files *stora
 	}
 	venueSync := newVenueSyncer(t.Context(), pool, vs.cfg, vs.feeds, venueChanges{recs: recommendations}, logger)
 	t.Cleanup(venueSync.Wait)
+	assistantCfg := opt.assistantCfg
+	if opt.assistantModel != nil && assistantCfg.ProviderName == "" {
+		assistantCfg = config.Assistant{Enabled: true, ProviderName: "Test Provider", Model: "test-model", DailyLimit: config.DefaultAssistantDailyLimit,
+			DraftInputTokens: config.DefaultAssistantDraftInputTokens, MaxOutputTokens: config.DefaultAssistantMaxOutputTokens}
+	}
+	assistant := newAssistant(pool, assistantCfg, opt.assistantModel, projects, compiles, logger)
 	full := newRouter(logger, up, up, up, up, authAPI,
 		profilehttp.NewHandler(profileusecase.New(profileStore, profileOpts...)),
 		mediahttp.NewHandler(images),
@@ -379,6 +391,7 @@ func wireEnv(t *testing.T, pool *pgxpool.Pool, rdb *goredis.Client, files *stora
 		projecthttp.NewHandler(projects),
 		compilehttp.NewHandler(compiles),
 		newVenues(pool, venueSync, venueChanges{recs: recommendations}),
+		assistanthttp.NewHandler(assistant),
 		serviceAndSessionAuth([]byte(testSyncToken), []byte(testCompileToken), httpx.RequireAuth(accesstoken.New([]byte(testSecret), accessTTL), time.Now)))
 	// As run serves them: the public port without the internal operations, the internal
 	// listener with them only (slice 22).

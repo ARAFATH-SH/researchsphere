@@ -98,6 +98,13 @@ jest.mock("../files/api", () => ({
   uploadFigure: jest.fn(),
 }));
 jest.mock("@/features/moderation/warning-banner", () => ({ WarningBanner: () => null }));
+// The writing assistant has its own tests (workspace-assistant.test.tsx).
+jest.mock("@/features/assistant/api", () => ({
+  getStatus: jest.fn(async () => ({
+    ok: true,
+    data: { available: true, consented: true, limit: 30, used: 0, remaining: 30, resetsAt: "2026-12-02T18:00:00Z" },
+  })),
+}));
 
 const mockList = jest.mocked(listFiles);
 const mockGet = jest.mocked(getFile);

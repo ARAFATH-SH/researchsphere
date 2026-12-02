@@ -72,6 +72,9 @@ Tailwind: `bg-`, `text-`, `border-`, `ring-` … plus the name after `--`, for e
 | `--rs-orange-soft` | `#FFF4E5` | Orange chip background |
 | `--rs-violet` | `#5B21B6` | Violet chip text |
 | `--rs-violet-soft` | `#EDE9FE` | Violet chip background |
+| `--rs-violet-faint` | `#F5F3FF` | The assistant's offer card background |
+| `--rs-violet-line` | `#C4B5FD` | The assistant's offer card border |
+| `--rs-violet-deep` | `#4C1D95` | The assistant's offer card text |
 | `--rs-info` | `#2B6CB0` | Info accents |
 | `--rs-success` | `#15803D` | Success text |
 

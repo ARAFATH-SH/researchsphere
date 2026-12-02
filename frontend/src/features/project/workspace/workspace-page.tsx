@@ -4,6 +4,14 @@ import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { rsButtonClass } from "@/components/ui/button";
+import type { AssistantDraftKind, AssistantFix } from "@/features/assistant/api";
+import { AssistantMenu } from "@/features/assistant/assistant-menu";
+import { AssistantPanel } from "@/features/assistant/assistant-panel";
+import { ConsentDialog } from "@/features/assistant/consent-dialog";
+import { ExplainOffer, ExplainPanel } from "@/features/assistant/explain-panel";
+import { useAssistant } from "@/features/assistant/use-assistant";
+import { useDrafts } from "@/features/assistant/use-drafts";
+import { type FixResult, useExplain } from "@/features/assistant/use-explain";
 import { useSession } from "@/features/auth/session";
 import { DevApiStatus } from "@/features/health/dev-api-status";
 import { WarningBanner } from "@/features/moderation/warning-banner";
@@ -46,7 +54,10 @@ type Open = { kind: "create"; type: "text" | "folder" } | { kind: "rename" | "mo
 // REST autosave (FR-12.6) when the sync server cannot be reached. Members only; a viewer reads
 // without changing anything. Editors and the owner compile (FR-13.1); every member sees the
 // compile's progress, the PDF beside the editor, the errors with a jump to their line (FR-13.2,
-// FR-13.3) and can download the PDF and the files (FR-13.6, FR-13.7). The assistant comes later.
+// FR-13.3) and can download the PDF and the files (FR-13.6, FR-13.7). Editors and the owner
+// also have the writing assistant (AI-7, AI-8): an explanation of a failed compile's first
+// error with a fix they may apply, and drafts of the title, abstract and keywords; a viewer
+// sees nothing of it.
 export function WorkspacePage({ projectId }: { projectId: string }) {
   const [attempt, setAttempt] = useState(0);
   const key = `${projectId}#${attempt}`;
@@ -161,6 +172,10 @@ function Workspace({
   const [wrap, setWrap] = useState(true);
   const [drawer, setDrawer] = useState(false);
   const [treeError, setTreeError] = useState<string | null>(null);
+  // The title and abstract as they are now: an accepted assistant draft changes them (AI-8.2).
+  const [details, setDetails] = useState({ title: project.title, abstract: project.abstract });
+  const [panel, setPanel] = useState(false);
+  const assistantButtonId = useId();
 
   const activeSession = opened.kind === "text" ? opened.session : null;
   const collabState = useCollabState(activeSession);
@@ -181,6 +196,7 @@ function Workspace({
   const [mainError, setMainError] = useState<string | null>(null);
   const editors = useRef(new Map<string, EditorHandle>());
   const pendingJump = useRef<{ fileId: string; line: number | null } | null>(null);
+  const pendingFix = useRef<{ fileId: string; fix: AssistantFix; resolve: (result: FixResult) => void } | null>(null);
   const nameOf = useCallback(
     (userId: string | null) => (userId === null ? "a member" : userId === selfId ? "you" : (faces.get(userId)?.name ?? "a member")),
     [faces, selfId],
@@ -301,6 +317,11 @@ function Workspace({
       return;
     }
     editors.current.set(fileId, handle);
+    const fix = pendingFix.current;
+    if (fix?.fileId === fileId) {
+      pendingFix.current = null;
+      fix.resolve(handle.applyFix(fix.fix));
+    }
     const jump = pendingJump.current;
     if (jump?.fileId === fileId) {
       pendingJump.current = null;
@@ -330,6 +351,48 @@ function Workspace({
       void openFile(file);
     },
     [items, openFile],
+  );
+
+  // applyFix applies the assistant's suggested fix to its file through the live editor (AI-7.3),
+  // opening the file first when it is not open; the editor refuses lines that changed.
+  const applyFix = useCallback(
+    (fix: AssistantFix): Promise<FixResult> => {
+      const file = items.find((f) => f.kind === "text" && f.path === fix.file);
+      if (!file) return Promise.resolve("missing");
+      setTab("editor");
+      setSelectedId(file.id);
+      setExpanded((set) => new Set([...set, ...folderAncestors(items, file.path)]));
+      const handle = openedRef.current.kind === "text" && openedRef.current.file.id === file.id ? editors.current.get(file.id) : undefined;
+      if (handle) return Promise.resolve(handle.applyFix(fix));
+      return new Promise<FixResult>((resolve) => {
+        pendingFix.current?.resolve("notOpened");
+        pendingFix.current = { fileId: file.id, fix, resolve };
+        void openFile(file);
+        // A file that does not open in time is said, and nothing is applied later.
+        setTimeout(() => {
+          if (pendingFix.current?.resolve !== resolve) return;
+          pendingFix.current = null;
+          resolve("notOpened");
+        }, 15_000);
+      });
+    },
+    [items, openFile],
+  );
+
+  const assistant = useAssistant(canEdit);
+  const onProjectChange = useCallback((next: Project) => setDetails({ title: next.title, abstract: next.abstract }), []);
+  const drafts = useDrafts(projectId, role === "owner" ? "owner" : "editor", assistant, onProjectChange);
+  const latest = compiler.compile;
+  const explainable =
+    latest && latest.status !== "queued" && latest.status !== "running" && latest.errors[0]?.severity === "error" ? latest.id : null;
+  const explain = useExplain(projectId, explainable, assistant, applyFix);
+  const startDraft = drafts.start;
+  const onDraft = useCallback(
+    (kind: AssistantDraftKind) => {
+      setPanel(true);
+      void startDraft(kind);
+    },
+    [startDraft],
   );
 
   // The owner chooses the file a compile starts from (FR-13.1).
@@ -389,13 +452,22 @@ function Workspace({
   const pdfPanel = (
     <PdfPanel projectId={projectId} compile={compiler.compile} onDownload={downloads.pdf} downloading={downloads.busy.has("pdf")} />
   );
-  const errorsPanel = <ErrorsPanel projectId={projectId} compile={compiler.compile} missing={missing} onJump={jumpTo} />;
+  const errorsPanel = (
+    <ErrorsPanel
+      projectId={projectId}
+      compile={compiler.compile}
+      missing={missing}
+      onJump={jumpTo}
+      firstErrorAction={canEdit && explainable ? <ExplainOffer explain={explain} assistant={assistant} /> : undefined}
+    />
+  );
+  const explainPanel = canEdit ? <ExplainPanel explain={explain} /> : null;
 
   return (
     <div className="flex h-dvh flex-col">
       <WorkspaceBar
         projectId={projectId}
-        title={project.title}
+        title={details.title}
         role={role}
         save={opened.kind === "text" && canEdit && collabState.readOnly === null ? barStatus(collabState, saveState) : null}
         presence={
@@ -413,7 +485,8 @@ function Workspace({
             <CompileStatus compile={compiler.compile} starting={compiler.starting} />
             {canEdit && <CompileButton onClick={() => void startCompile()} busy={compiler.starting} />}
             <DownloadButtons downloads={downloads} />
-            <VenuesSheet projectId={projectId} initialAbstract={project.abstract} canEditAbstract={canEdit} />
+            {canEdit && <AssistantMenu buttonId={assistantButtonId} onDraft={onDraft} onOpenPanel={() => setPanel(true)} />}
+            <VenuesSheet key={details.abstract ?? ""} projectId={projectId} initialAbstract={details.abstract} canEditAbstract={canEdit} />
           </>
         }
       />
@@ -521,7 +594,10 @@ function Workspace({
             <ViewTabs tab={tab} onTab={setTab} />
             <div id="workspace-editor" role="tabpanel" aria-labelledby="workspace-tab-editor" hidden={tab !== "editor"} className="flex min-h-0 flex-1 flex-col">
               {filePane}
-              <div className="border-t border-rs-border">{errorsPanel}</div>
+              <div className="border-t border-rs-border">
+                {errorsPanel}
+                {explainPanel}
+              </div>
             </div>
             <div id="workspace-pdf" role="tabpanel" aria-labelledby="workspace-tab-pdf" hidden={tab !== "pdf"} className="flex min-h-0 flex-1 flex-col">
               {pdfPanel}
@@ -529,7 +605,25 @@ function Workspace({
           </div>
         )}
       </div>
-      {wide && errorsPanel}
+      {wide && (
+        <div className="flex flex-wrap">
+          {errorsPanel}
+          {explainPanel}
+        </div>
+      )}
+
+      {canEdit && panel && (
+        <AssistantPanel
+          assistant={assistant}
+          drafts={drafts}
+          returnFocusId={assistantButtonId}
+          onClose={() => {
+            drafts.settle();
+            setPanel(false);
+          }}
+        />
+      )}
+      {canEdit && assistant.gate && <ConsentDialog gate={assistant.gate} onAgree={() => void assistant.agree()} onDecline={assistant.decline} />}
 
       {dialog?.kind === "create" && (
         <CreateDialog

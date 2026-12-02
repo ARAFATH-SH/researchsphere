@@ -17,6 +17,9 @@ import (
 var jsonBodyRoutes = []struct {
 	method, path, missing, wrong, wrongField, message string
 }{
+	{http.MethodPost, "/api/v1/me/assistant-consent", "noticeVersion", `{"noticeVersion":1}`, "noticeVersion", "noticeVersion must be a string."},
+	{http.MethodPost, "/api/v1/projects/" + okProjectID + "/assistant/drafts", "kind", `{"kind":5}`, "kind", "kind must be a string."},
+	{http.MethodPost, "/api/v1/assistant/requests/" + okAssistantRequestID + "/outcome", "outcome", `{"outcome":5}`, "outcome", "outcome must be a string."},
 	{http.MethodPost, "/api/v1/account/delete", "password", `{"password":5}`, "password", "password must be a string."},
 	{http.MethodPatch, "/api/v1/me/settings", "", `{"unreadMessageDigest":"no"}`, "unreadMessageDigest", "unreadMessageDigest must be true or false."},
 	{http.MethodPost, "/api/v1/auth/register", "email", `{"email":5}`, "email", "email must be a string."},

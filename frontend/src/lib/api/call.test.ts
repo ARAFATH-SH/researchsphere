@@ -13,6 +13,11 @@ describe("call", () => {
     expect(res).toEqual({ ok: false, code: "compile_running", message: "Busy.", compileId: "c-1" });
   });
 
+  it("keeps when an assistant_limit_reached refusal resets", async () => {
+    const res = await call(refused({ code: "assistant_limit_reached", message: "Limit.", resetsAt: "2026-12-02T18:00:00Z" }));
+    expect(res).toEqual({ ok: false, code: "assistant_limit_reached", message: "Limit.", resetsAt: "2026-12-02T18:00:00Z" });
+  });
+
   it("adds nothing to a refusal that has neither", async () => {
     expect(await call(refused({ code: "forbidden", message: "No." }))).toEqual({ ok: false, code: "forbidden", message: "No." });
   });

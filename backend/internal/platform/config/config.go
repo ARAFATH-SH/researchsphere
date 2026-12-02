@@ -254,6 +254,9 @@ type Config struct {
 	// SearchAITimeout bounds the query embedding of a hybrid researcher search; after it
 	// the search falls back to keywords (AI-5.4).
 	SearchAITimeout time.Duration
+
+	// Assistant is the writing assistant's language model (AI-7, AI-8).
+	Assistant Assistant
 }
 
 // Load reads the settings through getenv (os.Getenv in main). Errors name the
@@ -393,6 +396,7 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, err)
 	}
 	errs = append(errs, loadVenueSync(&cfg, getenv)...)
+	errs = append(errs, loadAssistant(&cfg, getenv, production)...)
 
 	for _, l := range []struct {
 		name string

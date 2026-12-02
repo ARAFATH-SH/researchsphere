@@ -1,13 +1,18 @@
 package httpx
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ARAFATH-SH/researchsphere/backend/internal/platform/logging"
 )
@@ -33,21 +38,88 @@ func newID() string {
 }
 
 // AccessLog writes one log line per request with the method, path, status and duration.
-// The query string is left out because it may carry tokens.
+// The query string is left out because it may carry tokens. A request that failed (status
+// 500, or an error recorded with SetError) gets that one line at ERROR level with the error,
+// so a 500 is never logged without its cause, nor twice. Bodies and headers are never logged.
 func AccessLog(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			rec := &statusRecorder{ResponseWriter: w}
-			next.ServeHTTP(rec, r)
-			logger.LogAttrs(r.Context(), slog.LevelInfo, "request",
+			slot := &failure{}
+			next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), failureKey{}, slot)))
+			status := rec.Status()
+			attrs := []slog.Attr{
 				slog.String("method", r.Method),
 				slog.String("path", r.URL.Path),
-				slog.Int("status", rec.Status()),
+				slog.Int("status", status),
 				slog.Float64("duration_ms", float64(time.Since(start).Microseconds())/1000),
-			)
+			}
+			level := slog.LevelInfo
+			if status == http.StatusInternalServerError || slot.err != nil {
+				level = slog.LevelError
+				attrs = append(attrs, slog.String("error", slot.describe()))
+				if slot.stack != "" {
+					attrs = append(attrs, slog.String("stack", slot.stack))
+				}
+			}
+			logger.LogAttrs(r.Context(), level, "request", attrs...)
 		})
 	}
+}
+
+// failure is the error behind a request's failure, kept for its access log line.
+type failure struct {
+	err   error
+	stack string
+}
+
+type failureKey struct{}
+
+// noErrorRecorded stands in for the cause of a 500 that was written without SetError.
+const noErrorRecorded = "no error recorded: a 500 was written without one"
+
+func (f *failure) describe() string {
+	if f.err == nil {
+		return noErrorRecorded
+	}
+	return SafeError(f.err)
+}
+
+// SetError records err as the reason the request failed; AccessLog logs it on the
+// request's one line. It reports false outside AccessLog, where the caller must log err
+// itself. Only the first error is kept.
+func SetError(ctx context.Context, err error) bool {
+	f, ok := ctx.Value(failureKey{}).(*failure)
+	if !ok {
+		return false
+	}
+	if f.err == nil && err != nil {
+		f.err = err
+	}
+	return true
+}
+
+// SafeError is err's text for a log line. A PostgreSQL error's message can quote a value
+// that was sent (22P02 "invalid input syntax for type integer: ..."), so it is replaced by its
+// SQLSTATE and the names of the constraint, table and column it names; the wrapping text of
+// our own code stays.
+func SafeError(err error) string {
+	text := err.Error()
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) {
+		return text
+	}
+	safe := "postgres error SQLSTATE " + pg.Code
+	for _, kv := range [][2]string{{"constraint", pg.ConstraintName}, {"table", pg.TableName}, {"column", pg.ColumnName}} {
+		if kv[1] != "" {
+			safe += " " + kv[0] + " " + kv[1]
+		}
+	}
+	if prefix, ok := strings.CutSuffix(text, pg.Error()); ok {
+		return prefix + safe
+	}
+	return safe
 }
 
 // Recover turns a panic into a 500 in the error shape. The panic value and stack go to
@@ -64,10 +136,16 @@ func Recover(logger *slog.Logger) func(http.Handler) http.Handler {
 				if err, ok := v.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 					panic(v) // net/http uses this panic to abort a response on purpose.
 				}
-				logger.LogAttrs(r.Context(), slog.LevelError, "panic recovered",
-					slog.Any("panic", v),
-					slog.String("stack", string(debug.Stack())),
-				)
+				stack := string(debug.Stack())
+				if f, ok := r.Context().Value(failureKey{}).(*failure); ok && f.err == nil {
+					// AccessLog logs it on the request's line.
+					f.err, f.stack = fmt.Errorf("panic recovered: %v", v), stack
+				} else {
+					logger.LogAttrs(r.Context(), slog.LevelError, "panic recovered",
+						slog.Any("panic", v),
+						slog.String("stack", stack),
+					)
+				}
 				if rec.wroteHeader {
 					return // Too late to change the response.
 				}

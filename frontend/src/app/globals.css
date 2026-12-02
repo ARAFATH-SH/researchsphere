@@ -63,6 +63,10 @@
   --rs-orange-soft: #fff4e5;
   --rs-violet: #5b21b6;
   --rs-violet-soft: #ede9fe;
+  /* The assistant's offer card (design/screens/Workspace.html): fill, border and text. */
+  --rs-violet-faint: #f5f3ff;
+  --rs-violet-line: #c4b5fd;
+  --rs-violet-deep: #4c1d95;
   --rs-info: #2b6cb0;
   --rs-success: #15803d;
 
@@ -153,6 +157,9 @@
   --color-rs-orange-soft: var(--rs-orange-soft);
   --color-rs-violet: var(--rs-violet);
   --color-rs-violet-soft: var(--rs-violet-soft);
+  --color-rs-violet-faint: var(--rs-violet-faint);
+  --color-rs-violet-line: var(--rs-violet-line);
+  --color-rs-violet-deep: var(--rs-violet-deep);
   --color-rs-info: var(--rs-info);
   --color-rs-success: var(--rs-success);
 

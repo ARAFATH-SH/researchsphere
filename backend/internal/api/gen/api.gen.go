@@ -27,6 +27,63 @@ const (
 	SyncTokenScopes    syncTokenContextKey    = "syncToken.Scopes"
 )
 
+// Defines values for AssistantDraftKind.
+const (
+	AssistantDraftKindAbstract AssistantDraftKind = "abstract"
+	AssistantDraftKindKeywords AssistantDraftKind = "keywords"
+	AssistantDraftKindTitle    AssistantDraftKind = "title"
+)
+
+// Valid indicates whether the value is a known member of the AssistantDraftKind enum.
+func (e AssistantDraftKind) Valid() bool {
+	switch e {
+	case AssistantDraftKindAbstract:
+		return true
+	case AssistantDraftKindKeywords:
+		return true
+	case AssistantDraftKindTitle:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AssistantLabel.
+const (
+	AIGenerated AssistantLabel = "AI-generated"
+)
+
+// Valid indicates whether the value is a known member of the AssistantLabel enum.
+func (e AssistantLabel) Valid() bool {
+	switch e {
+	case AIGenerated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AssistantOutcomeOutcome.
+const (
+	AssistantOutcomeOutcomeAccepted AssistantOutcomeOutcome = "accepted"
+	AssistantOutcomeOutcomeEdited   AssistantOutcomeOutcome = "edited"
+	AssistantOutcomeOutcomeRejected AssistantOutcomeOutcome = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the AssistantOutcomeOutcome enum.
+func (e AssistantOutcomeOutcome) Valid() bool {
+	switch e {
+	case AssistantOutcomeOutcomeAccepted:
+		return true
+	case AssistantOutcomeOutcomeEdited:
+		return true
+	case AssistantOutcomeOutcomeRejected:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AttachmentStatus.
 const (
 	AttachmentStatusClean    AttachmentStatus = "clean"
@@ -632,16 +689,16 @@ func (e MessageSearchMatch) Valid() bool {
 
 // Defines values for MessageVersionEndedBy.
 const (
-	Deleted MessageVersionEndedBy = "deleted"
-	Edited  MessageVersionEndedBy = "edited"
+	MessageVersionEndedByDeleted MessageVersionEndedBy = "deleted"
+	MessageVersionEndedByEdited  MessageVersionEndedBy = "edited"
 )
 
 // Valid indicates whether the value is a known member of the MessageVersionEndedBy enum.
 func (e MessageVersionEndedBy) Valid() bool {
 	switch e {
-	case Deleted:
+	case MessageVersionEndedByDeleted:
 		return true
-	case Edited:
+	case MessageVersionEndedByEdited:
 		return true
 	default:
 		return false
@@ -1742,6 +1799,113 @@ type AdminUser struct {
 
 	// Verified The email address is verified (FR-1.4).
 	Verified bool `json:"verified"`
+}
+
+// AssistantConsent defines model for AssistantConsent.
+type AssistantConsent struct {
+	// Accepted Whether the caller accepted this exact notice text.
+	Accepted   bool       `json:"accepted"`
+	AcceptedAt *time.Time `json:"acceptedAt,omitempty"`
+
+	// Available False when no language model is configured; the assistant cannot be used.
+	Available bool `json:"available"`
+
+	// Notice The notice to show before the first use, as plain text.
+	Notice string `json:"notice"`
+
+	// NoticeVersion Identifies the exact notice text (a hash of it). It changes whenever the text does:
+	// another provider, another daily limit or new wording; a consent given to another
+	// text no longer counts. Send it back to accept.
+	NoticeVersion string `json:"noticeVersion"`
+
+	// Provider Who receives the text (`ASSISTANT_PROVIDER_NAME`); null when none is configured.
+	Provider *string `json:"provider,omitempty"`
+}
+
+// AssistantConsentAccept defines model for AssistantConsentAccept.
+type AssistantConsentAccept struct {
+	// NoticeVersion The `noticeVersion` of the notice the user read.
+	NoticeVersion string `json:"noticeVersion"`
+}
+
+// AssistantDraft `text` for a title (at most 300 characters) or an abstract (at most 3,000);
+// `keywords` (1 to 10, each at most 60 characters) for keywords. Plain text.
+type AssistantDraft struct {
+	Keywords *[]string          `json:"keywords,omitempty"`
+	Kind     AssistantDraftKind `json:"kind"`
+
+	// Label Shown beside every assistant output (AI-8.4).
+	Label     AssistantLabel     `json:"label"`
+	Model     string             `json:"model"`
+	RequestId openapi_types.UUID `json:"requestId"`
+	Text      *string            `json:"text,omitempty"`
+}
+
+// AssistantDraftKind defines model for AssistantDraftKind.
+type AssistantDraftKind string
+
+// AssistantDraftRequest defines model for AssistantDraftRequest.
+type AssistantDraftRequest struct {
+	Kind AssistantDraftKind `json:"kind"`
+}
+
+// AssistantExplanation defines model for AssistantExplanation.
+type AssistantExplanation struct {
+	// Explanation Plain text, at most 2,000 characters; no Markdown, links or HTML.
+	Explanation string `json:"explanation"`
+
+	// Label Shown beside every assistant output (AI-8.4).
+	Label AssistantLabel `json:"label"`
+
+	// Model The language model that answered.
+	Model        string             `json:"model"`
+	RequestId    openapi_types.UUID `json:"requestId"`
+	SuggestedFix *AssistantFix      `json:"suggestedFix"`
+}
+
+// AssistantFix Replace lines `fromLine` to `toLine` (1-based, inclusive) of `file` with
+// `replacement`. `original` is the text of those lines as the compile read them.
+type AssistantFix struct {
+	File     string `json:"file"`
+	FromLine int    `json:"fromLine"`
+	Original string `json:"original"`
+
+	// Replacement At most 40 lines and 4 KiB.
+	Replacement string `json:"replacement"`
+	ToLine      int    `json:"toLine"`
+}
+
+// AssistantLabel Shown beside every assistant output (AI-8.4).
+type AssistantLabel string
+
+// AssistantLimitError The `Error` shape with the time the limit resets.
+type AssistantLimitError struct {
+	// Code Example: assistant_limit_reached
+	Code     string    `json:"code"`
+	Message  string    `json:"message"`
+	ResetsAt time.Time `json:"resetsAt"`
+}
+
+// AssistantOutcome defines model for AssistantOutcome.
+type AssistantOutcome struct {
+	Outcome AssistantOutcomeOutcome `json:"outcome"`
+}
+
+// AssistantOutcomeOutcome defines model for AssistantOutcome.Outcome.
+type AssistantOutcomeOutcome string
+
+// AssistantStatus defines model for AssistantStatus.
+type AssistantStatus struct {
+	Available bool `json:"available"`
+	Consented bool `json:"consented"`
+
+	// Limit Requests a user may make a day (AI-8.5).
+	Limit     int `json:"limit"`
+	Remaining int `json:"remaining"`
+
+	// ResetsAt The next midnight in Asia/Dhaka.
+	ResetsAt time.Time `json:"resetsAt"`
+	Used     int       `json:"used"`
 }
 
 // Attachment defines model for Attachment.
@@ -5214,6 +5378,15 @@ type WarningId = string
 // AccountSuspendedOrForbidden The shape of every error response (SRS 5.3).
 type AccountSuspendedOrForbidden = Error
 
+// AssistantForbidden The shape of every error response (SRS 5.3).
+type AssistantForbidden = Error
+
+// AssistantLimitReached The `Error` shape with the time the limit resets.
+type AssistantLimitReached = AssistantLimitError
+
+// AssistantUnavailable The shape of every error response (SRS 5.3).
+type AssistantUnavailable = Error
+
 // AttachmentNotReady The shape of every error response (SRS 5.3).
 type AttachmentNotReady = Error
 
@@ -5846,6 +6019,9 @@ type UpdateVenueJSONRequestBody = VenuePatch
 // RemoveVenueJSONRequestBody defines body for RemoveVenue for application/json ContentType.
 type RemoveVenueJSONRequestBody = VenueRemoval
 
+// RecordAssistantOutcomeJSONRequestBody defines body for RecordAssistantOutcome for application/json ContentType.
+type RecordAssistantOutcomeJSONRequestBody = AssistantOutcome
+
 // LoginUserJSONRequestBody defines body for LoginUser for application/json ContentType.
 type LoginUserJSONRequestBody = LoginRequest
 
@@ -5912,6 +6088,9 @@ type StoreSyncFileJSONRequestBody = SyncFileStore
 // RedeemSyncTicketJSONRequestBody defines body for RedeemSyncTicket for application/json ContentType.
 type RedeemSyncTicketJSONRequestBody = SyncTicketRedeem
 
+// AcceptAssistantConsentJSONRequestBody defines body for AcceptAssistantConsent for application/json ContentType.
+type AcceptAssistantConsentJSONRequestBody = AssistantConsentAccept
+
 // UpdateMySettingsJSONRequestBody defines body for UpdateMySettings for application/json ContentType.
 type UpdateMySettingsJSONRequestBody = UserSettingsUpdate
 
@@ -5977,6 +6156,9 @@ type CreateProjectJSONRequestBody = ProjectCreate
 
 // UpdateProjectJSONRequestBody defines body for UpdateProject for application/json ContentType.
 type UpdateProjectJSONRequestBody = ProjectUpdate
+
+// DraftProjectTextJSONRequestBody defines body for DraftProjectText for application/json ContentType.
+type DraftProjectTextJSONRequestBody = AssistantDraftRequest
 
 // CreateProjectFileJSONRequestBody defines body for CreateProjectFile for application/json ContentType.
 type CreateProjectFileJSONRequestBody = ProjectFileCreate
@@ -6079,6 +6261,9 @@ type ServerInterface interface {
 	// RemoveVenue Remove a venue, with a recorded reason (FR-15.1)
 	// (POST /admin/venues/{venueId}/remove)
 	RemoveVenue(w http.ResponseWriter, r *http.Request, venueId VenueId)
+	// RecordAssistantOutcome Record whether a suggestion was accepted, changed or rejected (AI-8.6)
+	// (POST /assistant/requests/{requestId}/outcome)
+	RecordAssistantOutcome(w http.ResponseWriter, r *http.Request, requestId string)
 	// GetAttachment Download an attachment after a permission check (FR-16.7, NFR-13)
 	// (GET /attachments/{attachmentId})
 	GetAttachment(w http.ResponseWriter, r *http.Request, attachmentId AttachmentId)
@@ -6220,6 +6405,18 @@ type ServerInterface interface {
 	// RedeemSyncTicket Redeem a collaboration ticket (internal, sync server only)
 	// (POST /internal/sync/tickets/redeem)
 	RedeemSyncTicket(w http.ResponseWriter, r *http.Request)
+	// GetAssistantStatus Whether the assistant is available, and the caller's requests today (AI-8.5)
+	// (GET /me/assistant)
+	GetAssistantStatus(w http.ResponseWriter, r *http.Request)
+	// WithdrawAssistantConsent Withdraw the agreement; the assistant asks again before its next use (AI-8.3)
+	// (DELETE /me/assistant-consent)
+	WithdrawAssistantConsent(w http.ResponseWriter, r *http.Request)
+	// GetAssistantConsent Whether the caller accepted the assistant notice, and the notice (AI-8.3)
+	// (GET /me/assistant-consent)
+	GetAssistantConsent(w http.ResponseWriter, r *http.Request)
+	// AcceptAssistantConsent Accept the assistant notice (AI-8.3)
+	// (POST /me/assistant-consent)
+	AcceptAssistantConsent(w http.ResponseWriter, r *http.Request)
 	// ListMyInvitations The caller's pending invitations (FR-11.3)
 	// (GET /me/invitations)
 	ListMyInvitations(w http.ResponseWriter, r *http.Request, params ListMyInvitationsParams)
@@ -6388,6 +6585,9 @@ type ServerInterface interface {
 	// DownloadProjectArchive Download the project's files as a ZIP archive (FR-13.7)
 	// (GET /projects/{projectId}/archive)
 	DownloadProjectArchive(w http.ResponseWriter, r *http.Request, projectId ProjectId)
+	// DraftProjectText Draft a title, an abstract or keywords from the main file (AI-8.1, AI-8.2)
+	// (POST /projects/{projectId}/assistant/drafts)
+	DraftProjectText(w http.ResponseWriter, r *http.Request, projectId ProjectId)
 	// StartCompile Compile the project's main file (FR-13.1, FR-13.4)
 	// (POST /projects/{projectId}/compiles)
 	StartCompile(w http.ResponseWriter, r *http.Request, projectId ProjectId)
@@ -6397,6 +6597,9 @@ type ServerInterface interface {
 	// GetCompile One compile, with its errors (FR-13.2)
 	// (GET /projects/{projectId}/compiles/{compileId})
 	GetCompile(w http.ResponseWriter, r *http.Request, projectId ProjectId, compileId CompileId)
+	// ExplainCompileError Explain the first error of a compile and suggest a fix (AI-7.1, AI-7.2)
+	// (POST /projects/{projectId}/compiles/{compileId}/explain)
+	ExplainCompileError(w http.ResponseWriter, r *http.Request, projectId ProjectId, compileId CompileId)
 	// GetCompileLog The compile log (FR-13.2)
 	// (GET /projects/{projectId}/compiles/{compileId}/log)
 	GetCompileLog(w http.ResponseWriter, r *http.Request, projectId ProjectId, compileId CompileId)
@@ -7313,6 +7516,38 @@ func (siw *ServerInterfaceWrapper) RemoveVenue(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RemoveVenue(w, r, venueId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RecordAssistantOutcome operation middleware
+func (siw *ServerInterfaceWrapper) RecordAssistantOutcome(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "requestId" -------------
+	var requestId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "requestId", r.PathValue("requestId"), &requestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "requestId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, CookieAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RecordAssistantOutcome(w, r, requestId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8778,6 +9013,86 @@ func (siw *ServerInterfaceWrapper) RedeemSyncTicket(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RedeemSyncTicket(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAssistantStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetAssistantStatus(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, CookieAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAssistantStatus(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WithdrawAssistantConsent operation middleware
+func (siw *ServerInterfaceWrapper) WithdrawAssistantConsent(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, CookieAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WithdrawAssistantConsent(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAssistantConsent operation middleware
+func (siw *ServerInterfaceWrapper) GetAssistantConsent(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, CookieAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAssistantConsent(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AcceptAssistantConsent operation middleware
+func (siw *ServerInterfaceWrapper) AcceptAssistantConsent(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, CookieAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcceptAssistantConsent(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10508,6 +10823,38 @@ func (siw *ServerInterfaceWrapper) DownloadProjectArchive(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// DraftProjectText operation middleware
+func (siw *ServerInterfaceWrapper) DraftProjectText(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", r.PathValue("projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, CookieAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DraftProjectText(w, r, projectId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // StartCompile operation middleware
 func (siw *ServerInterfaceWrapper) StartCompile(w http.ResponseWriter, r *http.Request) {
 
@@ -10604,6 +10951,47 @@ func (siw *ServerInterfaceWrapper) GetCompile(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCompile(w, r, projectId, compileId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ExplainCompileError operation middleware
+func (siw *ServerInterfaceWrapper) ExplainCompileError(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectId" -------------
+	var projectId ProjectId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectId", r.PathValue("projectId"), &projectId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "compileId" -------------
+	var compileId CompileId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "compileId", r.PathValue("compileId"), &compileId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "compileId", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, CookieAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ExplainCompileError(w, r, projectId, compileId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -12696,6 +13084,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{projectId}/compiles/{compileId}/log", wrapper.GetCompileLog)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{projectId}/pdf", wrapper.DownloadProjectPdf)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/projects/{projectId}/archive", wrapper.DownloadProjectArchive)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/me/assistant-consent", wrapper.WithdrawAssistantConsent)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/assistant-consent", wrapper.GetAssistantConsent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/assistant-consent", wrapper.AcceptAssistantConsent)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/assistant", wrapper.GetAssistantStatus)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/projects/{projectId}/compiles/{compileId}/explain", wrapper.ExplainCompileError)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/projects/{projectId}/assistant/drafts", wrapper.DraftProjectText)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/assistant/requests/{requestId}/outcome", wrapper.RecordAssistantOutcome)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/internal/sync/tickets/redeem", wrapper.RedeemSyncTicket)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/internal/sync/access", wrapper.CheckSyncAccess)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/internal/sync/files/{fileId}", wrapper.LoadSyncFile)
@@ -12712,6 +13107,19 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 }
 
 type AccountSuspendedOrForbiddenJSONResponse Error
+
+type AssistantForbiddenJSONResponse Error
+
+type AssistantLimitReachedResponseHeaders struct {
+	RetryAfter int
+}
+type AssistantLimitReachedJSONResponse struct {
+	Body AssistantLimitError
+
+	Headers AssistantLimitReachedResponseHeaders
+}
+
+type AssistantUnavailableJSONResponse Error
 
 type AttachmentNotReadyJSONResponse Error
 
@@ -15011,6 +15419,107 @@ func (response RemoveVenue404JSONResponse) VisitRemoveVenueResponse(w http.Respo
 type RemoveVenue500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response RemoveVenue500JSONResponse) VisitRemoveVenueResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecordAssistantOutcomeRequestObject struct {
+	RequestId string `json:"requestId"`
+	Body      *RecordAssistantOutcomeJSONRequestBody
+}
+
+type RecordAssistantOutcomeResponseObject interface {
+	VisitRecordAssistantOutcomeResponse(w http.ResponseWriter) error
+}
+
+type RecordAssistantOutcome204Response struct {
+}
+
+func (response RecordAssistantOutcome204Response) VisitRecordAssistantOutcomeResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RecordAssistantOutcome400JSONResponse struct{ BadSyncRequestJSONResponse }
+
+func (response RecordAssistantOutcome400JSONResponse) VisitRecordAssistantOutcomeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecordAssistantOutcome401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RecordAssistantOutcome401JSONResponse) VisitRecordAssistantOutcomeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecordAssistantOutcome403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RecordAssistantOutcome403JSONResponse) VisitRecordAssistantOutcomeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecordAssistantOutcome404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RecordAssistantOutcome404JSONResponse) VisitRecordAssistantOutcomeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecordAssistantOutcome409JSONResponse Error
+
+func (response RecordAssistantOutcome409JSONResponse) VisitRecordAssistantOutcomeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecordAssistantOutcome500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response RecordAssistantOutcome500JSONResponse) VisitRecordAssistantOutcomeResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -18876,6 +19385,297 @@ func (response RedeemSyncTicket500JSONResponse) VisitRedeemSyncTicketResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAssistantStatusRequestObject struct {
+}
+
+type GetAssistantStatusResponseObject interface {
+	VisitGetAssistantStatusResponse(w http.ResponseWriter) error
+}
+
+type GetAssistantStatus200JSONResponse AssistantStatus
+
+func (response GetAssistantStatus200JSONResponse) VisitGetAssistantStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAssistantStatus401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetAssistantStatus401JSONResponse) VisitGetAssistantStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAssistantStatus403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetAssistantStatus403JSONResponse) VisitGetAssistantStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAssistantStatus500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetAssistantStatus500JSONResponse) VisitGetAssistantStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawAssistantConsentRequestObject struct {
+}
+
+type WithdrawAssistantConsentResponseObject interface {
+	VisitWithdrawAssistantConsentResponse(w http.ResponseWriter) error
+}
+
+type WithdrawAssistantConsent204Response struct {
+}
+
+func (response WithdrawAssistantConsent204Response) VisitWithdrawAssistantConsentResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type WithdrawAssistantConsent401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response WithdrawAssistantConsent401JSONResponse) VisitWithdrawAssistantConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawAssistantConsent403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response WithdrawAssistantConsent403JSONResponse) VisitWithdrawAssistantConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawAssistantConsent500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response WithdrawAssistantConsent500JSONResponse) VisitWithdrawAssistantConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAssistantConsentRequestObject struct {
+}
+
+type GetAssistantConsentResponseObject interface {
+	VisitGetAssistantConsentResponse(w http.ResponseWriter) error
+}
+
+type GetAssistantConsent200JSONResponse AssistantConsent
+
+func (response GetAssistantConsent200JSONResponse) VisitGetAssistantConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAssistantConsent401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetAssistantConsent401JSONResponse) VisitGetAssistantConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAssistantConsent403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetAssistantConsent403JSONResponse) VisitGetAssistantConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAssistantConsent500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetAssistantConsent500JSONResponse) VisitGetAssistantConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptAssistantConsentRequestObject struct {
+	Body *AcceptAssistantConsentJSONRequestBody
+}
+
+type AcceptAssistantConsentResponseObject interface {
+	VisitAcceptAssistantConsentResponse(w http.ResponseWriter) error
+}
+
+type AcceptAssistantConsent200JSONResponse AssistantConsent
+
+func (response AcceptAssistantConsent200JSONResponse) VisitAcceptAssistantConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptAssistantConsent400JSONResponse struct{ BadSyncRequestJSONResponse }
+
+func (response AcceptAssistantConsent400JSONResponse) VisitAcceptAssistantConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptAssistantConsent401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response AcceptAssistantConsent401JSONResponse) VisitAcceptAssistantConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptAssistantConsent403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response AcceptAssistantConsent403JSONResponse) VisitAcceptAssistantConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptAssistantConsent409JSONResponse Error
+
+func (response AcceptAssistantConsent409JSONResponse) VisitAcceptAssistantConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptAssistantConsent500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response AcceptAssistantConsent500JSONResponse) VisitAcceptAssistantConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptAssistantConsent503JSONResponse struct {
+	AssistantUnavailableJSONResponse
+}
+
+func (response AcceptAssistantConsent503JSONResponse) VisitAcceptAssistantConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -23762,6 +24562,146 @@ func (response DownloadProjectArchive500JSONResponse) VisitDownloadProjectArchiv
 	return err
 }
 
+type DraftProjectTextRequestObject struct {
+	ProjectId ProjectId `json:"projectId"`
+	Body      *DraftProjectTextJSONRequestBody
+}
+
+type DraftProjectTextResponseObject interface {
+	VisitDraftProjectTextResponse(w http.ResponseWriter) error
+}
+
+type DraftProjectText200JSONResponse AssistantDraft
+
+func (response DraftProjectText200JSONResponse) VisitDraftProjectTextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DraftProjectText400JSONResponse struct{ BadSyncRequestJSONResponse }
+
+func (response DraftProjectText400JSONResponse) VisitDraftProjectTextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DraftProjectText401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DraftProjectText401JSONResponse) VisitDraftProjectTextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DraftProjectText403JSONResponse struct{ AssistantForbiddenJSONResponse }
+
+func (response DraftProjectText403JSONResponse) VisitDraftProjectTextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DraftProjectText404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DraftProjectText404JSONResponse) VisitDraftProjectTextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DraftProjectText409JSONResponse Error
+
+func (response DraftProjectText409JSONResponse) VisitDraftProjectTextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DraftProjectText429JSONResponse struct {
+	AssistantLimitReachedJSONResponse
+}
+
+func (response DraftProjectText429JSONResponse) VisitDraftProjectTextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DraftProjectText500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response DraftProjectText500JSONResponse) VisitDraftProjectTextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DraftProjectText503JSONResponse struct {
+	AssistantUnavailableJSONResponse
+}
+
+func (response DraftProjectText503JSONResponse) VisitDraftProjectTextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type StartCompileRequestObject struct {
 	ProjectId ProjectId `json:"projectId"`
 }
@@ -24010,6 +24950,132 @@ func (response GetCompile500JSONResponse) VisitGetCompileResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExplainCompileErrorRequestObject struct {
+	ProjectId ProjectId `json:"projectId"`
+	CompileId CompileId `json:"compileId"`
+}
+
+type ExplainCompileErrorResponseObject interface {
+	VisitExplainCompileErrorResponse(w http.ResponseWriter) error
+}
+
+type ExplainCompileError200JSONResponse AssistantExplanation
+
+func (response ExplainCompileError200JSONResponse) VisitExplainCompileErrorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExplainCompileError401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ExplainCompileError401JSONResponse) VisitExplainCompileErrorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExplainCompileError403JSONResponse struct{ AssistantForbiddenJSONResponse }
+
+func (response ExplainCompileError403JSONResponse) VisitExplainCompileErrorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExplainCompileError404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ExplainCompileError404JSONResponse) VisitExplainCompileErrorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExplainCompileError409JSONResponse Error
+
+func (response ExplainCompileError409JSONResponse) VisitExplainCompileErrorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExplainCompileError429JSONResponse struct {
+	AssistantLimitReachedJSONResponse
+}
+
+func (response ExplainCompileError429JSONResponse) VisitExplainCompileErrorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", fmt.Sprint(response.Headers.RetryAfter))
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExplainCompileError500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response ExplainCompileError500JSONResponse) VisitExplainCompileErrorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExplainCompileError503JSONResponse struct {
+	AssistantUnavailableJSONResponse
+}
+
+func (response ExplainCompileError503JSONResponse) VisitExplainCompileErrorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -28017,6 +29083,9 @@ type StrictServerInterface interface {
 	// RemoveVenue Remove a venue, with a recorded reason (FR-15.1)
 	// (POST /admin/venues/{venueId}/remove)
 	RemoveVenue(ctx context.Context, request RemoveVenueRequestObject) (RemoveVenueResponseObject, error)
+	// RecordAssistantOutcome Record whether a suggestion was accepted, changed or rejected (AI-8.6)
+	// (POST /assistant/requests/{requestId}/outcome)
+	RecordAssistantOutcome(ctx context.Context, request RecordAssistantOutcomeRequestObject) (RecordAssistantOutcomeResponseObject, error)
 	// GetAttachment Download an attachment after a permission check (FR-16.7, NFR-13)
 	// (GET /attachments/{attachmentId})
 	GetAttachment(ctx context.Context, request GetAttachmentRequestObject) (GetAttachmentResponseObject, error)
@@ -28158,6 +29227,18 @@ type StrictServerInterface interface {
 	// RedeemSyncTicket Redeem a collaboration ticket (internal, sync server only)
 	// (POST /internal/sync/tickets/redeem)
 	RedeemSyncTicket(ctx context.Context, request RedeemSyncTicketRequestObject) (RedeemSyncTicketResponseObject, error)
+	// GetAssistantStatus Whether the assistant is available, and the caller's requests today (AI-8.5)
+	// (GET /me/assistant)
+	GetAssistantStatus(ctx context.Context, request GetAssistantStatusRequestObject) (GetAssistantStatusResponseObject, error)
+	// WithdrawAssistantConsent Withdraw the agreement; the assistant asks again before its next use (AI-8.3)
+	// (DELETE /me/assistant-consent)
+	WithdrawAssistantConsent(ctx context.Context, request WithdrawAssistantConsentRequestObject) (WithdrawAssistantConsentResponseObject, error)
+	// GetAssistantConsent Whether the caller accepted the assistant notice, and the notice (AI-8.3)
+	// (GET /me/assistant-consent)
+	GetAssistantConsent(ctx context.Context, request GetAssistantConsentRequestObject) (GetAssistantConsentResponseObject, error)
+	// AcceptAssistantConsent Accept the assistant notice (AI-8.3)
+	// (POST /me/assistant-consent)
+	AcceptAssistantConsent(ctx context.Context, request AcceptAssistantConsentRequestObject) (AcceptAssistantConsentResponseObject, error)
 	// ListMyInvitations The caller's pending invitations (FR-11.3)
 	// (GET /me/invitations)
 	ListMyInvitations(ctx context.Context, request ListMyInvitationsRequestObject) (ListMyInvitationsResponseObject, error)
@@ -28326,6 +29407,9 @@ type StrictServerInterface interface {
 	// DownloadProjectArchive Download the project's files as a ZIP archive (FR-13.7)
 	// (GET /projects/{projectId}/archive)
 	DownloadProjectArchive(ctx context.Context, request DownloadProjectArchiveRequestObject) (DownloadProjectArchiveResponseObject, error)
+	// DraftProjectText Draft a title, an abstract or keywords from the main file (AI-8.1, AI-8.2)
+	// (POST /projects/{projectId}/assistant/drafts)
+	DraftProjectText(ctx context.Context, request DraftProjectTextRequestObject) (DraftProjectTextResponseObject, error)
 	// StartCompile Compile the project's main file (FR-13.1, FR-13.4)
 	// (POST /projects/{projectId}/compiles)
 	StartCompile(ctx context.Context, request StartCompileRequestObject) (StartCompileResponseObject, error)
@@ -28335,6 +29419,9 @@ type StrictServerInterface interface {
 	// GetCompile One compile, with its errors (FR-13.2)
 	// (GET /projects/{projectId}/compiles/{compileId})
 	GetCompile(ctx context.Context, request GetCompileRequestObject) (GetCompileResponseObject, error)
+	// ExplainCompileError Explain the first error of a compile and suggest a fix (AI-7.1, AI-7.2)
+	// (POST /projects/{projectId}/compiles/{compileId}/explain)
+	ExplainCompileError(ctx context.Context, request ExplainCompileErrorRequestObject) (ExplainCompileErrorResponseObject, error)
 	// GetCompileLog The compile log (FR-13.2)
 	// (GET /projects/{projectId}/compiles/{compileId}/log)
 	GetCompileLog(ctx context.Context, request GetCompileLogRequestObject) (GetCompileLogResponseObject, error)
@@ -29177,6 +30264,39 @@ func (sh *strictHandler) RemoveVenue(w http.ResponseWriter, r *http.Request, ven
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RemoveVenueResponseObject); ok {
 		if err := validResponse.VisitRemoveVenueResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RecordAssistantOutcome operation middleware
+func (sh *strictHandler) RecordAssistantOutcome(w http.ResponseWriter, r *http.Request, requestId string) {
+	var request RecordAssistantOutcomeRequestObject
+
+	request.RequestId = requestId
+
+	var body RecordAssistantOutcomeJSONRequestBody
+	if err := decodeJSONBody(r.Body, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RecordAssistantOutcome(ctx, request.(RecordAssistantOutcomeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RecordAssistantOutcome")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RecordAssistantOutcomeResponseObject); ok {
+		if err := validResponse.VisitRecordAssistantOutcomeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -30531,6 +31651,109 @@ func (sh *strictHandler) RedeemSyncTicket(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RedeemSyncTicketResponseObject); ok {
 		if err := validResponse.VisitRedeemSyncTicketResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAssistantStatus operation middleware
+func (sh *strictHandler) GetAssistantStatus(w http.ResponseWriter, r *http.Request) {
+	var request GetAssistantStatusRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAssistantStatus(ctx, request.(GetAssistantStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAssistantStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAssistantStatusResponseObject); ok {
+		if err := validResponse.VisitGetAssistantStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// WithdrawAssistantConsent operation middleware
+func (sh *strictHandler) WithdrawAssistantConsent(w http.ResponseWriter, r *http.Request) {
+	var request WithdrawAssistantConsentRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.WithdrawAssistantConsent(ctx, request.(WithdrawAssistantConsentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "WithdrawAssistantConsent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(WithdrawAssistantConsentResponseObject); ok {
+		if err := validResponse.VisitWithdrawAssistantConsentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAssistantConsent operation middleware
+func (sh *strictHandler) GetAssistantConsent(w http.ResponseWriter, r *http.Request) {
+	var request GetAssistantConsentRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAssistantConsent(ctx, request.(GetAssistantConsentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAssistantConsent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAssistantConsentResponseObject); ok {
+		if err := validResponse.VisitGetAssistantConsentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AcceptAssistantConsent operation middleware
+func (sh *strictHandler) AcceptAssistantConsent(w http.ResponseWriter, r *http.Request) {
+	var request AcceptAssistantConsentRequestObject
+
+	var body AcceptAssistantConsentJSONRequestBody
+	if err := decodeJSONBody(r.Body, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AcceptAssistantConsent(ctx, request.(AcceptAssistantConsentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcceptAssistantConsent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcceptAssistantConsentResponseObject); ok {
+		if err := validResponse.VisitAcceptAssistantConsentResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -32097,6 +33320,39 @@ func (sh *strictHandler) DownloadProjectArchive(w http.ResponseWriter, r *http.R
 	}
 }
 
+// DraftProjectText operation middleware
+func (sh *strictHandler) DraftProjectText(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
+	var request DraftProjectTextRequestObject
+
+	request.ProjectId = projectId
+
+	var body DraftProjectTextJSONRequestBody
+	if err := decodeJSONBody(r.Body, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DraftProjectText(ctx, request.(DraftProjectTextRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DraftProjectText")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DraftProjectTextResponseObject); ok {
+		if err := validResponse.VisitDraftProjectTextResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // StartCompile operation middleware
 func (sh *strictHandler) StartCompile(w http.ResponseWriter, r *http.Request, projectId ProjectId) {
 	var request StartCompileRequestObject
@@ -32169,6 +33425,33 @@ func (sh *strictHandler) GetCompile(w http.ResponseWriter, r *http.Request, proj
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetCompileResponseObject); ok {
 		if err := validResponse.VisitGetCompileResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ExplainCompileError operation middleware
+func (sh *strictHandler) ExplainCompileError(w http.ResponseWriter, r *http.Request, projectId ProjectId, compileId CompileId) {
+	var request ExplainCompileErrorRequestObject
+
+	request.ProjectId = projectId
+	request.CompileId = compileId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ExplainCompileError(ctx, request.(ExplainCompileErrorRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ExplainCompileError")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ExplainCompileErrorResponseObject); ok {
+		if err := validResponse.VisitExplainCompileErrorResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

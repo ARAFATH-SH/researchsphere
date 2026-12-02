@@ -1,15 +1,19 @@
 import type { Metadata } from "next";
-import { Source_Sans_3 } from "next/font/google";
+import localFont from "next/font/local";
 
 import { DevApiStatus } from "@/features/health/dev-api-status";
 
 import "./globals.css";
 
-// Source Sans 3, the design's font (design/screens/). It sets --font-source-sans for the
-// rs-font-sans token, which the body uses (globals.css).
-const sourceSans = Source_Sans_3({
-  subsets: ["latin"],
-  weight: ["400", "500", "700"],
+// Source Sans 3, the design's font (design/screens/), self-hosted in src/fonts (latin and
+// latin-ext, SIL OFL; see src/fonts/README.md) so that no build or page reaches Google Fonts.
+// It sets --font-source-sans for the rs-font-sans token, which the body uses (globals.css).
+const sourceSans = localFont({
+  src: [
+    { path: "../fonts/SourceSans3-Regular.woff2", weight: "400", style: "normal" },
+    { path: "../fonts/SourceSans3-Medium.woff2", weight: "500", style: "normal" },
+    { path: "../fonts/SourceSans3-Bold.woff2", weight: "700", style: "normal" },
+  ],
   variable: "--font-source-sans",
   display: "swap",
 });

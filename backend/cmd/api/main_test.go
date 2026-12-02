@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	assistanthttp "github.com/ARAFATH-SH/researchsphere/backend/internal/assistant/adapter/http"
 	authhttp "github.com/ARAFATH-SH/researchsphere/backend/internal/auth/adapter/http"
 	authdomain "github.com/ARAFATH-SH/researchsphere/backend/internal/auth/domain"
 	authusecase "github.com/ARAFATH-SH/researchsphere/backend/internal/auth/usecase"
@@ -170,6 +171,7 @@ func testRouter() http.Handler {
 		projecthttp.NewHandler(okProjects{}),
 		compilehttp.NewHandler(okCompiles{}),
 		eventhttp.NewHandler(okVenues{}, okSync{}, nil),
+		assistanthttp.NewHandler(okAssistant{}),
 		serviceAndSessionAuth([]byte(testSyncToken), []byte(testCompileToken), httpx.RequireAuth(accesstoken.New([]byte(testSecret), accessTTL), time.Now)))
 }
 
@@ -203,6 +205,7 @@ func healthRouter(storage, ai healthdomain.Pinger) http.Handler {
 		projecthttp.NewHandler(okProjects{}),
 		compilehttp.NewHandler(okCompiles{}),
 		eventhttp.NewHandler(okVenues{}, okSync{}, nil),
+		assistanthttp.NewHandler(okAssistant{}),
 		serviceAndSessionAuth([]byte(testSyncToken), []byte(testCompileToken), httpx.RequireAuth(accesstoken.New([]byte(testSecret), accessTTL), time.Now)))
 }
 
