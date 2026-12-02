@@ -1,6 +1,6 @@
 "use client";
 
-import { type KeyboardEvent, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
 
 import type { Compile, CompileError } from "./api";
 import { RawLog } from "./raw-log";
@@ -11,18 +11,21 @@ export type JumpTarget = { file: string; line: number | null };
 // ErrorsPanel lists the newest compile's errors under the editor (FR-13.2), errors first and
 // warnings folded away, each with its severity, file and line. Selecting one opens its file at
 // that line (FR-13.3); a file that no longer exists is said. The arrow keys move through the
-// list. "View full log" reads the log only when asked.
+// list. "View full log" reads the log only when asked. firstErrorAction (the assistant's offer
+// to explain it, AI-7.1) sits under the first error.
 export function ErrorsPanel({
   projectId,
   compile,
   missing,
   onJump,
+  firstErrorAction,
 }: {
   projectId: string;
   compile: Compile | null;
   // missing is the path of the last selected item's file when it no longer exists.
   missing: string | null;
   onJump: (target: JumpTarget) => void;
+  firstErrorAction?: ReactNode;
 }) {
   const [logFor, setLogFor] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -50,11 +53,15 @@ export function ErrorsPanel({
   let index = 0;
   const item = (err: CompileError) => {
     const i = index++;
-    return <ErrorItem key={i} index={i} error={err} tabbable={i === focusAt} onFocus={() => setFocusAt(i)} onJump={onJump} />;
+    return (
+      <ErrorItem key={i} index={i} error={err} tabbable={i === focusAt} onFocus={() => setFocusAt(i)} onJump={onJump}>
+        {i === 0 && err.severity === "error" ? firstErrorAction : null}
+      </ErrorItem>
+    );
   };
 
   return (
-    <section aria-labelledby="compile-errors-h" className="flex max-h-[40vh] min-h-0 flex-col gap-2 overflow-auto px-4 py-3">
+    <section aria-labelledby="compile-errors-h" className="flex max-h-[40vh] min-h-0 min-w-0 flex-[1_1_380px] flex-col gap-2 overflow-auto px-4 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <h2 id="compile-errors-h" className="m-0 text-rs-lead leading-rs-snug font-medium">
           Compile errors
@@ -118,12 +125,14 @@ function ErrorItem({
   tabbable,
   onFocus,
   onJump,
+  children,
 }: {
   index: number;
   error: CompileError;
   tabbable: boolean;
   onFocus: () => void;
   onJump: (target: JumpTarget) => void;
+  children?: ReactNode;
 }) {
   const isError = error.severity === "error";
   const where = error.file ? `${error.file}${error.line !== null ? `:${error.line}` : ""}` : null;
@@ -155,6 +164,7 @@ function ErrorItem({
       >
         {content}
       </button>
+      {children}
     </div>
   );
 }

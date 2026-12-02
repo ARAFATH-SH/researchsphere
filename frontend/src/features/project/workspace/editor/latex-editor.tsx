@@ -1,6 +1,6 @@
 "use client";
 
-import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, redo, undo } from "@codemirror/commands";
 import { bracketMatching, HighlightStyle, indentOnInput, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
@@ -16,6 +16,8 @@ import {
 import { tags } from "@lezer/highlight";
 import { useEffect, useRef } from "react";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
+
+import { type FixChange, fixChange } from "@/features/assistant/fix";
 
 import { remoteCursors } from "../collab/remote-cursors";
 import type { YjsBinding } from "../collab/types";
@@ -48,7 +50,13 @@ export type EditorHandle = {
   // goToLine puts the cursor at the start of a line (1-based, clamped) and scrolls it into
   // view (FR-13.3).
   goToLine: (line: number) => void;
+  // applyFix replaces whole lines with an assistant's suggested fix (AI-7.3) as one edit of
+  // this member's, undone in one step; "stale" when the lines no longer read as fix.original,
+  // "readOnly" when this member cannot edit the file now. Nothing changes unless "applied".
+  applyFix: (fix: FixLines) => "applied" | "stale" | "readOnly";
 };
+
+export type FixLines = Parameters<typeof fixChange>[1];
 
 // replacement is the smallest change that turns from into to: the common start and end stay,
 // so other members' cursors outside the change keep their place.
@@ -199,6 +207,23 @@ export default function LatexEditor({ source, label, readOnly, wrap, onSave, onR
         v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text }, annotations: fromServer.of(true) }),
       applyText: (text) => v.dispatch({ changes: replacement(v.state.doc.toString(), text), userEvent: "input.replace" }),
       focus: () => v.focus(),
+      applyFix: (fix) => {
+        if (v.state.readOnly) return "readOnly";
+        const change: FixChange | "stale" = fixChange(v.state.doc.toString(), fix);
+        if (change === "stale") return "stale";
+        // One dispatch is one Yjs transaction; stopping the capture on both sides keeps it apart
+        // from the typing before and after, so one Undo takes back the fix and only the fix.
+        yjs?.undoManager.stopCapturing();
+        v.dispatch({
+          changes: change,
+          selection: { anchor: change.from + change.insert.length },
+          scrollIntoView: true,
+          userEvent: "input.replace",
+          annotations: yjs ? [] : [isolateHistory.of("full")],
+        });
+        yjs?.undoManager.stopCapturing();
+        return "applied";
+      },
       goToLine: (line) => {
         const doc = v.state.doc;
         const at = doc.line(Math.min(Math.max(1, Math.floor(line) || 1), doc.lines)).from;
